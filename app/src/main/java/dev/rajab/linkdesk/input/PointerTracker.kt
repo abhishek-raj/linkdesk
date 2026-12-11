@@ -13,6 +13,8 @@ data class MouseSample(
     val buttonState: Int,
     /** Wheel movement in notches; positive is away from the user (scroll up). */
     val verticalScroll: Float = 0f,
+    /** When Android received the event, in [android.os.SystemClock.uptimeMillis] time. */
+    val eventTimeMs: Long = 0,
 )
 
 enum class MouseButton(val androidMask: Int) {

@@ -36,10 +36,9 @@ class AppContainer(context: Context) {
 
     val displayLink = DisplayLinkOutput(context)
 
-    val sessionManager = SessionManager(
-        SshConnector(clientKeyStore, knownHosts),
-        CompositeFrameSink(listOf(previewSink, displayLink)),
-    )
+    val frameSinks = CompositeFrameSink(listOf("preview" to previewSink, "displaylink" to displayLink))
+
+    val sessionManager = SessionManager(SshConnector(clientKeyStore, knownHosts), frameSinks)
 
     val inputCapture = InputCaptureController(sessionManager.state, appScope)
 
@@ -57,6 +56,12 @@ class AppContainer(context: Context) {
                 .map { it.monitorMode }
                 .distinctUntilChanged()
                 .collect(displayLink::setRequestedMode)
+        }
+        appScope.launch {
+            settingsRepository.settings
+                .map { it.fullRedraw }
+                .distinctUntilChanged()
+                .collect(sessionManager::setFullRedraw)
         }
         displayLink.start()
     }

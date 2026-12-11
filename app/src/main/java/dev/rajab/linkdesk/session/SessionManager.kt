@@ -60,6 +60,7 @@ class SessionManager(
     private var displaySize: FrameSize? = null
     private var configuredSize = ConnectionSettings().outputSize
     private var textSizePx = ConnectionSettings().textSizePx
+    private var fullRedraw = false
 
     fun connect(settings: ConnectionSettings) {
         val (attempt, size) = synchronized(lock) {
@@ -80,6 +81,15 @@ class SessionManager(
             terminal to outputSizeLocked()
         }
         session?.resize(output.width, output.height)
+    }
+
+    /** Troubleshooting: re-render and send the whole screen every frame, live if connected. */
+    fun setFullRedraw(enabled: Boolean) {
+        val session = synchronized(lock) {
+            fullRedraw = enabled
+            terminal
+        }
+        session?.setFullRedraw(enabled)
     }
 
     /** Changes the font size, live if connected; fewer pixels per character fit more text. */
@@ -127,7 +137,7 @@ class SessionManager(
                 if (attempt != generation) return@synchronized null
                 terminal = session
                 _state.value = SessionState.Connected(settings.target, channel.hostKeyFingerprint)
-                outputSizeLocked() to textSizePx
+                Triple(outputSizeLocked(), textSizePx, fullRedraw)
             }
             // Disconnected while connecting: drop the new session without holding the lock.
             if (accepted == null) {
@@ -136,9 +146,10 @@ class SessionManager(
             }
             session.start()
             // A display may have connected, or the text size changed, while the session was opening.
-            val (size, textSize) = accepted
+            val (size, textSize, redrawAll) = accepted
             session.resize(size.width, size.height)
             if (textSize != settings.textSizePx) session.setTextSize(textSize)
+            if (redrawAll) session.setFullRedraw(true)
         } catch (e: Exception) {
             synchronized(lock) {
                 if (attempt == generation) _state.value = SessionState.Failed(describe(e, settings.target))

@@ -14,6 +14,8 @@ data class ConnectionSettings(
     val outputHeightPx: Int = 1080,
     /** The DisplayLink monitor's mode; null picks one automatically. */
     val monitorMode: DisplayMode? = null,
+    /** Troubleshooting: redraw and send the whole screen every frame. */
+    val fullRedraw: Boolean = false,
 ) {
     val target: SshTarget get() = SshTarget(host, port, username)
 

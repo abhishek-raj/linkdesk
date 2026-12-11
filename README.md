@@ -105,7 +105,13 @@ Design notes:
   limited by where the phone's own cursor stops at the screen edge. The phone may still
   show its cursor; clicks never reach phone apps while capture is on.
 - **Threading:** each session has a terminal thread (emulator and rendering), a reader
-  thread and a writer thread. Redraws are coalesced to at most 60 per second.
+  thread and a writer thread. Redraws are coalesced to at most 60 per second, and bursts of
+  mouse events are merged into one update.
+- **Change tracking:** text is rendered into its own bitmap and the mouse cursor is drawn
+  on a copy, so moving the mouse only repaints the cursor's old and new spots. Text is
+  re-rendered only when the terminal changes, and only the changed rows (found by
+  comparing per-row signatures) and cursor spots are sent to the monitor.
+  **Redraw the whole screen every frame** (under Troubleshooting) turns all of this off.
 - **DisplayLink:** adapters are opened through `UsbManager` and handed to the SDK, so no
   root is needed. Frames are Android `ARGB_8888` bitmaps sent as the SDK's `XBGR` format.
   Small libc interposers (adapted from the SDK's MIT-licensed Android sample) keep libusb
@@ -127,16 +133,17 @@ key and `authorized_keys`, so your `~/.ssh` is never touched.
 ## Troubleshooting
 
 The line under the preview counts frames rendered, shown and dropped. **Copy diagnostics**
-copies the session state, the app's thread stacks, terminal counters and its recent
-warnings, for when there is no adb to read logs.
+copies the session state, per-stage timings (mouse queueing, drawing, each output), the
+app's thread stacks, terminal counters and its recent warnings, for when there is no adb
+to read logs. If the monitor shows leftover text or cursor trails, turn on
+**Redraw the whole screen every frame**.
 
 ## Known limitations
 
 - Dead keys (compose accents) are ignored; OSC 52 clipboard is not supported yet.
 - Only the left mouse button reports drags, matching Termux's emulator.
 - One DisplayLink adapter and its first monitor are used; DisplayLink builds are arm64 only.
-- Frames are rendered and compressed on the CPU, and sent whole rather than as changed
-  regions.
+- Frames are rendered and compressed on the CPU.
 - Google Play would require an accessibility-use declaration; the app is meant for
   sideloading for now.
 

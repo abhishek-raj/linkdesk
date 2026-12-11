@@ -40,7 +40,8 @@ class SurfacePreviewSink : FrameSink, SurfaceHolder.Callback {
     @Volatile
     var onSurfaceReady: (() -> Unit)? = null
 
-    override fun onFrame(frame: Bitmap) = synchronized(lock) {
+    // The preview is scaled down, so it always redraws the whole frame.
+    override fun onFrame(frame: Bitmap, changed: List<Rect>?) = synchronized(lock) {
         var stats = _stats.value.copy(received = _stats.value.received + 1)
         sampleContent(frame)?.let { stats = stats.copy(lastFrameHasContent = it) }
         _stats.value = draw(frame, stats)

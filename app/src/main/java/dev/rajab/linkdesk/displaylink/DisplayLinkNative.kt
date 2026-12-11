@@ -24,8 +24,12 @@ internal object DisplayLinkNative {
 
     external fun nativeReleaseDisplay()
 
-    /** Shows an ARGB_8888 bitmap of exactly the display's size and waits until it is on screen. */
-    external fun nativeShow(frame: Bitmap, timeoutMs: Int): Int
+    /**
+     * Shows an ARGB_8888 bitmap of exactly the display's size and waits until it is on screen.
+     * [changed] lists (x, y, width, height) quads of regions changed since the last shown frame;
+     * null updates everything.
+     */
+    external fun nativeShow(frame: Bitmap, changed: IntArray?, timeoutMs: Int): Int
 
     external fun nativeTeardown()
 }

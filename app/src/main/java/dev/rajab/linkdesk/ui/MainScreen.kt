@@ -112,7 +112,11 @@ fun MainScreen(
             )
             val frameSize = displaySize ?: settings.outputSize
             FramePreview(previewSink, frameSize.width, frameSize.height)
-            DiagnosticsButton(viewModel)
+            TroubleshootingSection(
+                fullRedraw = settings.fullRedraw,
+                onFullRedrawChange = viewModel::setFullRedraw,
+                viewModel = viewModel,
+            )
         }
     }
 }
@@ -410,6 +414,20 @@ private fun FramePreview(sink: SurfacePreviewSink, widthPx: Int, heightPx: Int) 
 }
 
 private fun SshTarget.display(): String = "$username@$host:$port"
+
+@Composable
+private fun TroubleshootingSection(fullRedraw: Boolean, onFullRedrawChange: (Boolean) -> Unit, viewModel: MainViewModel) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.troubleshooting_title), style = MaterialTheme.typography.titleMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.full_redraw_switch), modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            Switch(checked = fullRedraw, onCheckedChange = onFullRedrawChange)
+        }
+        Text(stringResource(R.string.full_redraw_hint), style = MaterialTheme.typography.bodySmall)
+        DiagnosticsButton(viewModel)
+    }
+}
 
 @Composable
 private fun DiagnosticsButton(viewModel: MainViewModel) {

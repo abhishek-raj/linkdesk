@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
@@ -18,6 +19,7 @@ import dev.rajab.linkdesk.display.FrameSize
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 sealed interface DisplayLinkState {
@@ -72,6 +74,9 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
     private var attached: AttachedAdapter? = null
 
     private val consecutiveShowFailures = AtomicInteger()
+
+    // Set whenever the monitor may not hold the previous frame, so the next one is sent whole.
+    private val needsFullFrame = AtomicBoolean(true)
 
     @Volatile
     private var showing: DisplayMode? = null
@@ -154,15 +159,21 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
         }
     }
 
-    override fun onFrame(frame: Bitmap) {
+    override fun onFrame(frame: Bitmap, changed: List<Rect>?) {
         val mode = showing ?: return
         // Frames of the previous size can still arrive while the terminal is being resized.
-        if (frame.width != mode.width || frame.height != mode.height) return
-        val status = DisplayLinkStatus.of(DisplayLinkNative.nativeShow(frame, SHOW_TIMEOUT_MS))
+        if (frame.width != mode.width || frame.height != mode.height) {
+            needsFullFrame.set(true)
+            return
+        }
+        val sendWhole = needsFullFrame.getAndSet(false) || changed == null || changed.size > MAX_CHANGED_REGIONS
+        val regions = if (sendWhole) null else toQuads(changed!!)
+        val status = DisplayLinkStatus.of(DisplayLinkNative.nativeShow(frame, regions, SHOW_TIMEOUT_MS))
         if (status == DisplayLinkStatus.SUCCESS) {
             consecutiveShowFailures.set(0)
             return
         }
+        needsFullFrame.set(true)
         if (status.displayLost || consecutiveShowFailures.incrementAndGet() >= MAX_SHOW_FAILURES) {
             Log.w(TAG, "Display lost ($status)")
             showing = null
@@ -227,6 +238,7 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
         }
         val active = mode.copy(width = size[0], height = size[1])
         consecutiveShowFailures.set(0)
+        needsFullFrame.set(true)
         showing = active
         setState(DisplayLinkState.Active(active, modes))
         _activeSize.value = FrameSize(active.width, active.height)
@@ -251,6 +263,17 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
         scan()
     }
 
+    private fun toQuads(regions: List<Rect>): IntArray {
+        val quads = IntArray(regions.size * 4)
+        regions.forEachIndexed { index, region ->
+            quads[index * 4] = region.left
+            quads[index * 4 + 1] = region.top
+            quads[index * 4 + 2] = region.width()
+            quads[index * 4 + 3] = region.height()
+        }
+        return quads
+    }
+
     private fun findAdapter(): UsbDevice? = usbManager.deviceList.values.firstOrNull { it.vendorId == DISPLAYLINK_VENDOR_ID }
 
     private fun fail(message: String) {
@@ -267,6 +290,9 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
         const val DISPLAYLINK_VENDOR_ID = 0x17E9
         const val SHOW_TIMEOUT_MS = 1_000
         const val MAX_SHOW_FAILURES = 3
+
+        // DLSDK_MAX_DIRTY_RECTS; more regions than this are sent as a whole frame.
+        const val MAX_CHANGED_REGIONS = 128
         const val FIRST_POLL_DELAY_MS = 300L
         const val POLL_INTERVAL_MS = 1_000L
     }

@@ -1,6 +1,7 @@
 package dev.rajab.linkdesk.display
 
 import android.graphics.Bitmap
+import android.graphics.Rect
 
 /**
  * Receives rendered terminal frames.
@@ -9,5 +10,9 @@ import android.graphics.Bitmap
  * not be kept or read after [onFrame] returns.
  */
 fun interface FrameSink {
-    fun onFrame(frame: Bitmap)
+    /**
+     * @param changed the regions that differ from the previous frame, or null if the whole
+     * frame should be treated as new. Never empty: unchanged frames are not delivered.
+     */
+    fun onFrame(frame: Bitmap, changed: List<Rect>?)
 }

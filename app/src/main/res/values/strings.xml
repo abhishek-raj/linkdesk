@@ -22,6 +22,9 @@
     <string name="action_forget_host_key">Forget saved host key</string>
     <string name="action_copy_key">Copy key</string>
     <string name="action_copy_diagnostics">Copy diagnostics</string>
+    <string name="troubleshooting_title">Troubleshooting</string>
+    <string name="full_redraw_switch">Redraw the whole screen every frame</string>
+    <string name="full_redraw_hint">Slower. Turn on if the monitor shows leftover text or cursor trails.</string>
     <string name="action_open_accessibility_settings">Open accessibility settings</string>
 
     <string name="key_title">This app\'s SSH key</string>

@@ -203,10 +203,27 @@ Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeReleaseDisplay(JNIEn
 }
 
 // Sends one RGBA_8888 bitmap, which must match the display size, and waits until it is shown.
+// `changed` holds (x, y, width, height) quads of regions changed since the last shown frame, or is
+// null to update the whole display.
 JNIEXPORT jint JNICALL
 Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeShow(JNIEnv* env, jobject, jobject bitmap,
-                                                                  jint timeoutMs)
+                                                                  jintArray changed, jint timeoutMs)
 {
+  std::vector<dlsdk_dirty_rect> regions;
+  if (changed != nullptr) {
+    const jsize length = env->GetArrayLength(changed);
+    if (length % 4 != 0 || length / 4 > DLSDK_MAX_DIRTY_RECTS) return DLSDK_INVALID_ARGS;
+    std::vector<jint> values(static_cast<size_t>(length));
+    env->GetIntArrayRegion(changed, 0, length, values.data());
+    for (size_t i = 0; i < values.size(); i += 4) {
+      if (values[i] < 0 || values[i + 1] < 0 || values[i + 2] <= 0 || values[i + 3] <= 0) continue;
+      regions.push_back({static_cast<unsigned int>(values[i]), static_cast<unsigned int>(values[i + 1]),
+                         static_cast<unsigned int>(values[i + 2]), static_cast<unsigned int>(values[i + 3])});
+    }
+    // Nothing valid changed; there is nothing to show.
+    if (regions.empty()) return DLSDK_SUCCESS;
+  }
+
   AndroidBitmapInfo info;
   if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
       info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
@@ -229,6 +246,10 @@ Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeShow(JNIEnv* env, jo
     // Android's RGBA_8888 is laid out in memory as R, G, B, A, which is DisplayLink's XBGR.
     DLSDK_FRAME_INIT(&frame, DLSDK_PIXEL_FORMAT_XBGR, pixels, info.stride * info.height);
     frame.stride = info.stride;
+    if (!regions.empty()) {
+      frame.dirtyRects = regions.data();
+      frame.dirtyRectCount = static_cast<uint32_t>(regions.size());
+    }
     status = dlsdk_display_show(g_display, &frame);
     if (status != DLSDK_SUCCESS) break;
     status = dlsdk_display_wait_on_show_for(g_display, static_cast<uint32_t>(timeoutMs));

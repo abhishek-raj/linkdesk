@@ -63,6 +63,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setDisplayLinkEnabled(enabled: Boolean) = container.displayLink.setEnabled(enabled)
 
+    fun setFullRedraw(enabled: Boolean) = container.settingsRepository.save(settings.value.copy(fullRedraw = enabled))
+
     /** Saves the monitor's mode (null: automatic), which switches the monitor if it is on. */
     fun setMonitorMode(mode: DisplayMode?) = container.settingsRepository.save(settings.value.copy(monitorMode = mode))
 
@@ -71,6 +73,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             "session=${sessionState.value}\ncapture=${captureActive.value}\n" +
                 "service=${inputServiceConnected.value}\npreview=${container.previewSink.stats.value}\n" +
                 "terminal=${container.sessionManager.debugSummary()}\n" +
+                "outputs=${container.frameSinks.timingSummary()}\n" +
                 "displaylink=${displayLinkState.value}",
         )
     }

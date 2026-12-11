@@ -39,5 +39,5 @@ internal fun MotionEvent.toMouseSample(): MouseSample {
         dy += getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_Y, i)
     }
     val scroll = if (actionMasked == MotionEvent.ACTION_SCROLL) getAxisValue(MotionEvent.AXIS_VSCROLL) else 0f
-    return MouseSample(dx, dy, x, y, buttonState, scroll)
+    return MouseSample(dx, dy, x, y, buttonState, scroll, eventTime)
 }

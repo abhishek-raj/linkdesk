@@ -21,6 +21,7 @@ class SettingsRepository(private val preferences: SharedPreferences) {
             putInt(KEY_OUTPUT_HEIGHT, settings.outputHeightPx)
             val monitorMode = settings.monitorMode
             if (monitorMode == null) remove(KEY_MONITOR_MODE) else putString(KEY_MONITOR_MODE, monitorMode.serialize())
+            putBoolean(KEY_FULL_REDRAW, settings.fullRedraw)
         }
         _settings.value = settings
     }
@@ -35,6 +36,7 @@ class SettingsRepository(private val preferences: SharedPreferences) {
             outputWidthPx = preferences.getInt(KEY_OUTPUT_WIDTH, defaults.outputWidthPx),
             outputHeightPx = preferences.getInt(KEY_OUTPUT_HEIGHT, defaults.outputHeightPx),
             monitorMode = preferences.getString(KEY_MONITOR_MODE, null)?.let(DisplayMode::parse),
+            fullRedraw = preferences.getBoolean(KEY_FULL_REDRAW, defaults.fullRedraw),
         )
     }
 
@@ -46,5 +48,6 @@ class SettingsRepository(private val preferences: SharedPreferences) {
         const val KEY_OUTPUT_WIDTH = "output_width_px"
         const val KEY_OUTPUT_HEIGHT = "output_height_px"
         const val KEY_MONITOR_MODE = "monitor_mode"
+        const val KEY_FULL_REDRAW = "full_redraw"
     }
 }

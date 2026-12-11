@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.HandlerThread
@@ -15,7 +16,9 @@ import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalOutput
 import com.termux.terminal.TextStyle
 import com.termux.view.TerminalRenderer
+import dev.rajab.linkdesk.diagnostics.StageTimer
 import dev.rajab.linkdesk.display.FrameSink
+import dev.rajab.linkdesk.input.MouseBatcher
 import dev.rajab.linkdesk.input.MouseSample
 import dev.rajab.linkdesk.input.PointerAction
 import dev.rajab.linkdesk.input.PointerTracker
@@ -28,6 +31,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
@@ -68,6 +72,13 @@ class RemoteTerminal(
     private val postsDropped = AtomicLong()
     private val renderRequests = AtomicLong()
     private val renders = AtomicLong()
+    private val mouseQueueTimer = StageTimer()
+    private val drawTimer = StageTimer()
+    private val outputTimer = StageTimer()
+    private val mouseToFrameTimer = StageTimer()
+
+    // Terminal thread only: when the oldest pointer move not yet shown arrived, or 0.
+    private var pendingMoveSinceNanos = 0L
     private val terminalThread = HandlerThread("terminal").apply { start() }
     private val handler = Handler(terminalThread.looper)
     private val writer: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "terminal-writer") }
@@ -85,6 +96,10 @@ class RemoteTerminal(
     // Replaced on resize and text size changes; confined to the terminal thread afterwards.
     private var renderer = initialRenderer
     private var layout = initialLayout
+    // The rendered text alone, kept so the mouse cursor can move without re-rendering text.
+    private var textFrame = createFrame(initialLayout)
+    private var textCanvas = Canvas(textFrame)
+    // What sinks receive: the text with the mouse cursor on top.
     private var frame = createFrame(initialLayout)
     private var canvas = Canvas(frame)
     private var pointer = PointerTracker(initialLayout.widthPx, initialLayout.heightPx)
@@ -92,6 +107,18 @@ class RemoteTerminal(
     private var cursor = PointerCursor(initialLayout.cellHeightPx)
 
     private var pointerVisible = false
+
+    // Terminal thread only. What the next render must update.
+    private var textChanged = true
+    private var fullFrameNeeded = true
+    private var previousRowSignatures: LongArray? = null
+    private var drawnCursorBounds: Rect? = null
+
+    private val mouseBatcher = MouseBatcher()
+
+    // Troubleshooting fallback: re-render everything and send whole frames, as before
+    // change tracking existed. Terminal thread only.
+    private var fullRedraw = false
 
     /** Scrollback position: 0 shows the live screen, negative values show older output. */
     private var topRow = 0
@@ -112,8 +139,9 @@ class RemoteTerminal(
         send(bytes)
     }
 
-    fun sendMouse(sample: MouseSample) = post {
-        pointer.process(sample).forEach(::handlePointerAction)
+    /** Mice report hundreds of times a second; samples are merged until the terminal thread is free. */
+    fun sendMouse(sample: MouseSample) {
+        if (mouseBatcher.add(sample)) post(::processMouse)
     }
 
     /** Releases held mouse buttons, e.g. when input capture stops mid-drag. */
@@ -121,7 +149,14 @@ class RemoteTerminal(
         pointer.releaseAll().forEach(::handlePointerAction)
     }
 
-    fun requestRedraw() = post(::scheduleRender)
+    /** Re-renders and sends the whole frame every time if [enabled], bypassing change tracking. */
+    fun setFullRedraw(enabled: Boolean) = post {
+        fullRedraw = enabled
+        markFullFrame()
+    }
+
+    /** Delivers a complete frame to the sinks, e.g. for a newly attached display. */
+    fun requestRedraw() = post(::markFullFrame)
 
     /** Renders at a new frame size from now on, e.g. a monitor's resolution; the grid follows. */
     fun resize(widthPx: Int, heightPx: Int) = post {
@@ -135,7 +170,7 @@ class RemoteTerminal(
         cursor = PointerCursor(newRenderer.fontLineSpacing)
         applyLayout(TerminalLayout(layout.widthPx, layout.heightPx, newRenderer.fontWidth, newRenderer.fontLineSpacing))
         // The grid may be unchanged while the glyphs still need redrawing.
-        scheduleRender()
+        markFullFrame()
     }
 
     override fun close() {
@@ -152,7 +187,7 @@ class RemoteTerminal(
                 val chunk = buffer.copyOf(count)
                 post {
                     emulator.append(chunk, chunk.size)
-                    scheduleRender()
+                    markTextChanged()
                 }
             }
             null
@@ -197,8 +232,17 @@ class RemoteTerminal(
         }
     }
 
+    private fun processMouse() {
+        val now = SystemClock.uptimeMillis()
+        for (sample in mouseBatcher.drain()) {
+            if (sample.eventTimeMs > 0) mouseQueueTimer.record((now - sample.eventTimeMs) * 1_000_000)
+            pointer.process(sample).forEach(::handlePointerAction)
+        }
+    }
+
     private fun handlePointerAction(action: PointerAction) {
         if (action is PointerAction.Moved) {
+            if (pendingMoveSinceNanos == 0L) pendingMoveSinceNanos = System.nanoTime()
             pointerVisible = true
             scheduleRender()
         }
@@ -223,6 +267,8 @@ class RemoteTerminal(
         if (newLayout == layout) return
         if (newLayout.widthPx != layout.widthPx || newLayout.heightPx != layout.heightPx) {
             pointer.releaseAll().forEach(::handlePointerAction)
+            textFrame = createFrame(newLayout)
+            textCanvas = Canvas(textFrame)
             frame = createFrame(newLayout)
             canvas = Canvas(frame)
             pointer = PointerTracker(newLayout.widthPx, newLayout.heightPx)
@@ -233,14 +279,24 @@ class RemoteTerminal(
         val size = PtySize(layout.columns, layout.rows, layout.widthPx, layout.heightPx)
         onWriter { channel.resize(size) }
         listener.onGridChanged(layout.columns, layout.rows)
-        scheduleRender()
+        markFullFrame()
     }
 
     private fun scrollTo(row: Int) {
         val clamped = row.coerceIn(-emulator.screen.activeTranscriptRows, 0)
         if (clamped == topRow) return
         topRow = clamped
+        markTextChanged()
+    }
+
+    private fun markTextChanged() {
+        textChanged = true
         scheduleRender()
+    }
+
+    private fun markFullFrame() {
+        fullFrameNeeded = true
+        markTextChanged()
     }
 
     private fun keyModes() = KeyModes(emulator.isCursorKeysApplicationMode, emulator.isKeypadApplicationMode)
@@ -258,10 +314,76 @@ class RemoteTerminal(
         renders.incrementAndGet()
         renderScheduled = false
         lastRenderAt = SystemClock.uptimeMillis()
-        canvas.drawColor(emulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND])
-        renderer.render(emulator, canvas, topRow, NO_SELECTION, NO_SELECTION, NO_SELECTION, NO_SELECTION)
-        if (pointerVisible) cursor.draw(canvas, pointer.x, pointer.y)
-        sink.onFrame(frame)
+        val full = drawTimer.time(::composeFrame)
+        val changed = if (full) null else pendingChanges.toList()
+        pendingChanges.clear()
+        if (changed == null || changed.isNotEmpty()) outputTimer.time { sink.onFrame(frame, changed) }
+        if (pendingMoveSinceNanos != 0L) {
+            mouseToFrameTimer.record(System.nanoTime() - pendingMoveSinceNanos)
+            pendingMoveSinceNanos = 0L
+        }
+    }
+
+    // Reused by composeFrame to avoid allocating on every frame.
+    private val pendingChanges = mutableListOf<Rect>()
+
+    /**
+     * Brings [frame] up to date and records what changed in [pendingChanges].
+     * Returns true if the whole frame should be treated as changed.
+     */
+    private fun composeFrame(): Boolean {
+        var full = fullFrameNeeded || fullRedraw
+        fullFrameNeeded = false
+        if (textChanged || fullRedraw) {
+            textChanged = false
+            textCanvas.drawColor(emulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND])
+            renderer.render(emulator, textCanvas, topRow, NO_SELECTION, NO_SELECTION, NO_SELECTION, NO_SELECTION)
+            val signatures = rowSignatures()
+            val bands = RowDamage.changedBands(previousRowSignatures, signatures)
+            previousRowSignatures = signatures
+            if (bands == null) full = true else bands.forEach { pendingChanges += rowBounds(it) }
+        }
+        if (full) {
+            canvas.drawBitmap(textFrame, 0f, 0f, null)
+        } else {
+            drawnCursorBounds?.let { pendingChanges += it }
+            // Copying the clean text also erases the cursor wherever it was drawn.
+            for (region in pendingChanges) canvas.drawBitmap(textFrame, region, region, null)
+        }
+        drawnCursorBounds = null
+        if (pointerVisible) {
+            cursor.draw(canvas, pointer.x, pointer.y)
+            val bounds = cursor.bounds(pointer.x, pointer.y, frame.width, frame.height)
+            drawnCursorBounds = bounds
+            if (!full) pendingChanges += bounds
+        }
+        if (full) pendingChanges.clear()
+        return full
+    }
+
+    /** One value per visible row that changes whenever the row's rendering would. */
+    private fun rowSignatures(): LongArray {
+        val screen = emulator.screen
+        val cursorRow = if (emulator.shouldCursorBeVisible()) emulator.cursorRow else -1
+        // Screen-wide reverse video recolours every row without changing its text.
+        val seed = if (emulator.isReverseVideo) 2L else 1L
+        return LongArray(layout.rows) { index ->
+            val row = screen.allocateFullLineIfNecessary(screen.externalToInternalRow(topRow + index))
+            var hash = seed
+            val used = row.spaceUsed
+            for (i in 0 until used) hash = hash * 31 + row.mText[i].code
+            for (column in 0 until layout.columns) hash = hash * 31 + row.getStyle(column)
+            if (topRow + index == cursorRow) hash = hash * 31 + emulator.cursorCol + 1 + emulator.cursorStyle * 1_000_003L
+            hash
+        }
+    }
+
+    /** Pixel bounds of a band of rows, padded because glyphs sit slightly below their row slot. */
+    private fun rowBounds(rows: IntRange): Rect {
+        val cell = layout.cellHeightPx
+        val top = (rows.first * cell - cell / 2).coerceAtLeast(0)
+        val bottom = ((rows.last + 1) * cell + cell / 2).coerceAtMost(frame.height)
+        return Rect(0, top, frame.width, bottom)
     }
 
     private fun post(block: () -> Unit) {
@@ -271,7 +393,11 @@ class RemoteTerminal(
     fun debugSummary(): String =
         "closed=${closed.get()} bytesRead=${bytesRead.get()} renderRequests=${renderRequests.get()} " +
             "renders=${renders.get()} postsDropped=${postsDropped.get()} " +
-            "terminalThreadAlive=${terminalThread.isAlive} readerAlive=${reader.isAlive}"
+            "terminalThreadAlive=${terminalThread.isAlive} readerAlive=${reader.isAlive}\n" +
+            "  mouseEventToTerminalThread: ${mouseQueueTimer.summary()}\n" +
+            "  draw: ${drawTimer.summary()}\n" +
+            "  outputs: ${outputTimer.summary()}\n" +
+            "  mouseMoveToFrameShown: ${mouseToFrameTimer.summary()}"
 
     /** Bytes the emulator itself sends (replies to queries, mouse reports) go to the shell too. */
     private inner class ChannelOutput : TerminalOutput() {
@@ -287,7 +413,7 @@ class RemoteTerminal(
         override fun onBell() = Unit
 
         override fun onColorsChanged() {
-            if (started) scheduleRender()
+            if (started) markFullFrame()
         }
     }
 
@@ -322,6 +448,17 @@ private class PointerCursor(cellHeightPx: Int) {
         strokeWidth = 1f
     }
 
+    /** The pixels [draw] can touch at ([x], [y]), clipped to the frame. */
+    fun bounds(x: Float, y: Float, frameWidth: Int, frameHeight: Int): Rect {
+        val margin = OUTLINE_MARGIN
+        return Rect(
+            (x - margin).toInt().coerceAtLeast(0),
+            (y - margin).toInt().coerceAtLeast(0),
+            ceil(x + ARROW_WIDTH * scale + margin).toInt().coerceAtMost(frameWidth),
+            ceil(y + ARROW_HEIGHT * scale + margin).toInt().coerceAtMost(frameHeight),
+        )
+    }
+
     fun draw(canvas: Canvas, x: Float, y: Float) {
         canvas.save()
         canvas.translate(x, y)
@@ -332,6 +469,9 @@ private class PointerCursor(cellHeightPx: Int) {
     }
 
     private companion object {
+        const val ARROW_WIDTH = 11.5f
         const val ARROW_HEIGHT = 19f
+        // Covers the outline stroke and antialiasing.
+        const val OUTLINE_MARGIN = 2f
     }
 }
