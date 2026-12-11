@@ -1,6 +1,7 @@
 package dev.rajab.linkdesk
 
 import android.content.Context
+import dev.rajab.linkdesk.diagnostics.EventLog
 import dev.rajab.linkdesk.display.CompositeFrameSink
 import dev.rajab.linkdesk.display.SurfacePreviewSink
 import dev.rajab.linkdesk.displaylink.DisplayLinkOutput
@@ -41,6 +42,9 @@ class AppContainer(context: Context) {
     val sessionManager = SessionManager(SshConnector(clientKeyStore, knownHosts), frameSinks)
 
     val inputCapture = InputCaptureController(sessionManager.state, appScope)
+
+    /** Recent key events and routing changes seen by the input capture service. */
+    val inputLog = EventLog()
 
     init {
         previewSink.onSurfaceReady = { sessionManager.requestRedraw() }

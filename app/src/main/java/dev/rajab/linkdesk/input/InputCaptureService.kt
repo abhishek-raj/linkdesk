@@ -11,6 +11,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityEvent
 import dev.rajab.linkdesk.LinkDeskApplication
+import dev.rajab.linkdesk.diagnostics.EventLog
 import dev.rajab.linkdesk.session.SessionManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
@@ -34,6 +35,9 @@ class InputCaptureService : AccessibilityService() {
     private lateinit var sessions: SessionManager
     private lateinit var capture: InputCaptureController
     private lateinit var notifier: CaptureNotifier
+    private lateinit var log: EventLog
+    private var keysCaptured = 0
+    private var keysPassedThrough = 0
     private val keyRouter = KeyRouter()
     private var scope: CoroutineScope? = null
 
@@ -49,6 +53,8 @@ class InputCaptureService : AccessibilityService() {
         sessions = container.sessionManager
         capture = container.inputCapture
         notifier = CaptureNotifier(this)
+        log = container.inputLog
+        log.add("service connected")
         registerReceiver(releaseReceiver, IntentFilter(CaptureNotifier.ACTION_RELEASE_CAPTURE), RECEIVER_NOT_EXPORTED)
         capture.onServiceConnectionChanged(true)
 
@@ -64,11 +70,16 @@ class InputCaptureService : AccessibilityService() {
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
         val external = event.device?.isExternal == true
-        return when (event.action) {
+        val consumed = when (event.action) {
             KeyEvent.ACTION_DOWN -> onKeyDown(event, external)
             KeyEvent.ACTION_UP -> keyRouter.onKeyUp(event.deviceId, event.keyCode)
             else -> false
         }
+        // Which keys were typed is never logged: diagnostics are pasted into bug reports.
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            if (consumed) keysCaptured++ else keysPassedThrough++
+        }
+        return consumed
     }
 
     override fun onMotionEvent(event: MotionEvent) {
@@ -92,6 +103,9 @@ class InputCaptureService : AccessibilityService() {
     private fun onKeyDown(event: KeyEvent, external: Boolean): Boolean {
         if (external && event.repeatCount == 0 && CaptureHotkey.matches(event)) {
             keyRouter.onKeyDown(event.deviceId, event.keyCode, repeatCount = 0, capture = true)
+            log.add("hotkey pressed while capturing=$capturing; keys since last entry: captured=$keysCaptured passed=$keysPassedThrough")
+            keysCaptured = 0
+            keysPassedThrough = 0
             capture.toggleCapture()
             return true
         }
@@ -112,6 +126,11 @@ class InputCaptureService : AccessibilityService() {
         }
         info.motionEventSources = if (routing.captureInput) InputDevice.SOURCE_MOUSE else 0
         serviceInfo = info
+        val applied = serviceInfo
+        log.add(
+            "routing $routing -> flags=0x${Integer.toHexString(applied?.flags ?: -1)} " +
+                "motionSources=0x${Integer.toHexString(applied?.motionEventSources ?: -1)}",
+        )
 
         if (capturing && !routing.captureInput) sessions.releasePointer()
         capturing = routing.captureInput
@@ -120,6 +139,7 @@ class InputCaptureService : AccessibilityService() {
 
     private fun tearDown() {
         val activeScope = scope ?: return
+        log.add("service disconnected")
         scope = null
         activeScope.cancel()
         unregisterReceiver(releaseReceiver)

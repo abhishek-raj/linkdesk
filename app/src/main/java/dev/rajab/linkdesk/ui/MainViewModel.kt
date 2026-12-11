@@ -74,7 +74,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 "service=${inputServiceConnected.value}\npreview=${container.previewSink.stats.value}\n" +
                 "terminal=${container.sessionManager.debugSummary()}\n" +
                 "outputs=${container.frameSinks.timingSummary()}\n" +
-                "displaylink=${displayLinkState.value}",
+                "displaylink=${displayLinkState.value}\n" +
+                "input log:\n${container.inputLog.dump()}",
         )
     }
 }
