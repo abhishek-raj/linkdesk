@@ -32,6 +32,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.res.stringResource
@@ -42,6 +43,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rajab.linkdesk.R
 import dev.rajab.linkdesk.display.SurfacePreviewSink
+import dev.rajab.linkdesk.displaylink.DisplayLinkState
 import dev.rajab.linkdesk.input.CaptureHotkey
 import dev.rajab.linkdesk.session.SessionState
 import dev.rajab.linkdesk.settings.ConnectionSettings
@@ -59,6 +61,8 @@ fun MainScreen(
     val captureActive by viewModel.captureActive.collectAsStateWithLifecycle()
     val serviceConnected by viewModel.inputServiceConnected.collectAsStateWithLifecycle()
     val publicKey by viewModel.publicKey.collectAsStateWithLifecycle()
+    val displayLink by viewModel.displayLinkState.collectAsStateWithLifecycle()
+    val displaySize by viewModel.displaySize.collectAsStateWithLifecycle()
 
     Scaffold { padding ->
         Column(
@@ -86,7 +90,13 @@ fun MainScreen(
                 onCaptureChange = viewModel::setCaptureRequested,
                 onOpenAccessibilitySettings = onOpenAccessibilitySettings,
             )
-            FramePreview(previewSink, settings.outputWidthPx, settings.outputHeightPx)
+            DisplayLinkSection(
+                state = displayLink,
+                onRequestPermission = viewModel::requestDisplayLinkPermission,
+                onRescan = viewModel::rescanDisplayLink,
+            )
+            val frameSize = displaySize ?: settings.outputSize
+            FramePreview(previewSink, frameSize.width, frameSize.height)
             DiagnosticsButton(viewModel)
         }
     }
@@ -233,6 +243,44 @@ private fun CaptureSection(
             )
         }
         Text(stringResource(R.string.capture_hint, CaptureHotkey.LABEL), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun DisplayLinkSection(
+    state: DisplayLinkState,
+    onRequestPermission: () -> Unit,
+    onRescan: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.displaylink_title), style = MaterialTheme.typography.titleMedium)
+        val description = when (state) {
+            DisplayLinkState.NotInBuild -> stringResource(R.string.displaylink_not_in_build)
+            DisplayLinkState.NoAdapter -> stringResource(R.string.displaylink_no_adapter)
+            DisplayLinkState.PermissionNeeded -> stringResource(R.string.displaylink_permission_needed)
+            DisplayLinkState.WaitingForMonitor -> stringResource(R.string.displaylink_waiting_for_monitor)
+            is DisplayLinkState.Active -> stringResource(
+                R.string.displaylink_active,
+                state.mode.width,
+                state.mode.height,
+                state.mode.refreshHz,
+            )
+            is DisplayLinkState.Failed -> state.message
+        }
+        Text(
+            description,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (state is DisplayLinkState.Failed) MaterialTheme.colorScheme.error else Color.Unspecified,
+        )
+        when (state) {
+            DisplayLinkState.PermissionNeeded -> OutlinedButton(onClick = onRequestPermission) {
+                Text(stringResource(R.string.action_allow_usb))
+            }
+            DisplayLinkState.NoAdapter, is DisplayLinkState.Failed -> OutlinedButton(onClick = onRescan) {
+                Text(stringResource(R.string.action_rescan))
+            }
+            else -> Unit
+        }
     }
 }
 

@@ -18,6 +18,7 @@ import dev.rajab.linkdesk.display.FrameSink
 import dev.rajab.linkdesk.input.MouseSample
 import dev.rajab.linkdesk.input.PointerAction
 import dev.rajab.linkdesk.input.PointerTracker
+import dev.rajab.linkdesk.ssh.PtySize
 import dev.rajab.linkdesk.ssh.ShellChannel
 import java.io.Closeable
 import java.io.IOException
@@ -38,7 +39,7 @@ import kotlin.math.roundToInt
 class RemoteTerminal(
     private val channel: ShellChannel,
     private val renderer: TerminalRenderer,
-    private val layout: TerminalLayout,
+    initialLayout: TerminalLayout,
     private val sink: FrameSink,
     private val listener: Listener,
 ) : Closeable {
@@ -70,18 +71,20 @@ class RemoteTerminal(
 
     private val emulator = TerminalEmulator(
         ChannelOutput(),
-        layout.columns,
-        layout.rows,
-        layout.cellWidthPx.roundToInt(),
-        layout.cellHeightPx,
+        initialLayout.columns,
+        initialLayout.rows,
+        initialLayout.cellWidthPx.roundToInt(),
+        initialLayout.cellHeightPx,
         TRANSCRIPT_ROWS,
         EmulatorClient,
     )
-    private val frame = Bitmap.createBitmap(layout.widthPx, layout.heightPx, Bitmap.Config.ARGB_8888)
-    private val canvas = Canvas(frame)
-    private val pointer = PointerTracker(layout.widthPx, layout.heightPx)
+    // Replaced on resize; confined to the terminal thread afterwards.
+    private var layout = initialLayout
+    private var frame = createFrame(initialLayout)
+    private var canvas = Canvas(frame)
+    private var pointer = PointerTracker(initialLayout.widthPx, initialLayout.heightPx)
     private val mouse = MouseReporter()
-    private val cursor = PointerCursor(layout.cellHeightPx)
+    private val cursor = PointerCursor(initialLayout.cellHeightPx)
 
     private var pointerVisible = false
 
@@ -113,6 +116,21 @@ class RemoteTerminal(
     }
 
     fun requestRedraw() = post(::scheduleRender)
+
+    /** Renders at a new frame size from now on, e.g. a monitor's resolution; the grid follows. */
+    fun resize(widthPx: Int, heightPx: Int) = post {
+        if (widthPx == layout.widthPx && heightPx == layout.heightPx) return@post
+        pointer.releaseAll().forEach(::handlePointerAction)
+        layout = TerminalLayout(widthPx, heightPx, layout.cellWidthPx, layout.cellHeightPx)
+        frame = createFrame(layout)
+        canvas = Canvas(frame)
+        pointer = PointerTracker(widthPx, heightPx)
+        emulator.resize(layout.columns, layout.rows, layout.cellWidthPx.roundToInt(), layout.cellHeightPx)
+        scrollTo(topRow)
+        val size = PtySize(layout.columns, layout.rows, widthPx, heightPx)
+        onWriter { channel.resize(size) }
+        scheduleRender()
+    }
 
     override fun close() {
         if (closed.compareAndSet(false, true)) releaseResources()
@@ -152,19 +170,24 @@ class RemoteTerminal(
         terminalThread.quitSafely()
     }
 
-    private fun send(bytes: ByteArray) {
+    private fun send(bytes: ByteArray) = onWriter {
+        channel.output.write(bytes)
+        channel.output.flush()
+    }
+
+    /** Runs network I/O off the terminal thread, in submission order. */
+    private fun onWriter(block: () -> Unit) {
         if (closed.get()) return
         try {
             writer.execute {
                 try {
-                    channel.output.write(bytes)
-                    channel.output.flush()
+                    block()
                 } catch (e: IOException) {
                     post { finish(e) }
                 }
             }
         } catch (_: RejectedExecutionException) {
-            // Closed concurrently; the input is no longer wanted.
+            // Closed concurrently; the work is no longer wanted.
         }
     }
 
@@ -244,6 +267,9 @@ class RemoteTerminal(
             if (started) scheduleRender()
         }
     }
+
+    private fun createFrame(layout: TerminalLayout): Bitmap =
+        Bitmap.createBitmap(layout.widthPx, layout.heightPx, Bitmap.Config.ARGB_8888)
 
     private companion object {
         const val TRANSCRIPT_ROWS = 2000

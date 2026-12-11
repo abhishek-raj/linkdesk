@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.rajab.linkdesk.AppContainer
 import dev.rajab.linkdesk.diagnostics.DiagnosticsReport
+import dev.rajab.linkdesk.display.FrameSize
+import dev.rajab.linkdesk.displaylink.DisplayLinkState
 import dev.rajab.linkdesk.settings.ConnectionSettings
 import dev.rajab.linkdesk.session.SessionState
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +20,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val sessionState: StateFlow<SessionState> = container.sessionManager.state
     val captureActive: StateFlow<Boolean> = container.inputCapture.captureActive
     val inputServiceConnected: StateFlow<Boolean> = container.inputCapture.serviceConnected
+    val displayLinkState: StateFlow<DisplayLinkState> = container.displayLink.state
+    val displaySize: StateFlow<FrameSize?> = container.displayLink.activeSize
 
     private val _publicKey = MutableStateFlow<String?>(null)
 
@@ -41,11 +45,16 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun forgetHostKey(host: String, port: Int) = container.knownHosts.forget(host, port)
 
+    fun requestDisplayLinkPermission() = container.displayLink.requestPermission()
+
+    fun rescanDisplayLink() = container.displayLink.rescan()
+
     suspend fun diagnostics(): String = withContext(Dispatchers.IO) {
         DiagnosticsReport.build(
             "session=${sessionState.value}\ncapture=${captureActive.value}\n" +
                 "service=${inputServiceConnected.value}\npreview=${container.previewSink.stats.value}\n" +
-                "terminal=${container.sessionManager.debugSummary()}",
+                "terminal=${container.sessionManager.debugSummary()}\n" +
+                "displaylink=${displayLinkState.value}",
         )
     }
 }

@@ -1,0 +1,227 @@
+package dev.rajab.linkdesk.displaylink
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbDeviceConnection
+import android.hardware.usb.UsbManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Log
+import dev.rajab.linkdesk.display.FrameSink
+import dev.rajab.linkdesk.display.FrameSize
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicInteger
+
+sealed interface DisplayLinkState {
+    /** The app was built without the DisplayLink SDK. */
+    data object NotInBuild : DisplayLinkState
+    data object NoAdapter : DisplayLinkState
+    data object PermissionNeeded : DisplayLinkState
+    data object WaitingForMonitor : DisplayLinkState
+    data class Active(val mode: DisplayMode) : DisplayLinkState
+    data class Failed(val message: String) : DisplayLinkState
+}
+
+/**
+ * Drives one DisplayLink adapter and its first monitor, and shows terminal frames on it.
+ *
+ * Adapters come from [UsbManager] (no root needed) and are handed to DisplayLink Direct. While an
+ * adapter is attached and no monitor is active, monitors are polled for, so plugging the monitor
+ * in later works. SDK lifecycle calls run on a dedicated thread; frames are shown on the caller's
+ * thread, serialised with those calls by the native layer.
+ */
+class DisplayLinkOutput(private val context: Context) : FrameSink {
+    private val _state = MutableStateFlow<DisplayLinkState>(
+        if (DisplayLinkNative.available) DisplayLinkState.NoAdapter else DisplayLinkState.NotInBuild,
+    )
+    val state: StateFlow<DisplayLinkState> = _state.asStateFlow()
+
+    private val _activeSize = MutableStateFlow<FrameSize?>(null)
+
+    /** The monitor's resolution while it is active; terminal frames should be rendered at it. */
+    val activeSize: StateFlow<FrameSize?> = _activeSize.asStateFlow()
+
+    private val usbManager = context.getSystemService(UsbManager::class.java)
+    private val thread = HandlerThread("displaylink").apply { start() }
+    private val handler = Handler(thread.looper)
+    private val permissionAction = "${context.packageName}.USB_PERMISSION"
+
+    // Confined to the displaylink thread.
+    private var sdkReady = false
+    private var attached: AttachedAdapter? = null
+
+    private val consecutiveShowFailures = AtomicInteger()
+
+    @Volatile
+    private var showing: DisplayMode? = null
+
+    private class AttachedAdapter(val deviceName: String, val address: UsbAddress, val connection: UsbDeviceConnection)
+
+    private val pollForMonitor = Runnable(::findMonitor)
+
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+            when (intent.action) {
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> device?.let { handler.post { onDetached(it.deviceName) } }
+                // The permission result is re-checked with hasPermission(), which is authoritative.
+                UsbManager.ACTION_USB_DEVICE_ATTACHED, permissionAction -> rescan()
+            }
+        }
+    }
+
+    /** Starts watching for adapters. Does nothing in builds without the SDK. */
+    fun start() {
+        if (!DisplayLinkNative.available) return
+        context.registerReceiver(receiver, IntentFilter(permissionAction), Context.RECEIVER_NOT_EXPORTED)
+        context.registerReceiver(
+            receiver,
+            IntentFilter().apply {
+                addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+                addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            },
+            Context.RECEIVER_EXPORTED,
+        )
+        rescan()
+    }
+
+    /** Looks for an adapter again, e.g. after it was plugged in or permission was granted. */
+    fun rescan() {
+        if (DisplayLinkNative.available) handler.post(::scan)
+    }
+
+    /** Shows Android's USB permission dialog for the connected adapter. */
+    fun requestPermission() {
+        val device = findAdapter()
+        if (device == null) {
+            rescan()
+            return
+        }
+        val intent = Intent(permissionAction).setPackage(context.packageName)
+        // Mutable so UsbManager can add the device and the result to the intent.
+        val pendingIntent = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_MUTABLE)
+        usbManager.requestPermission(device, pendingIntent)
+    }
+
+    override fun onFrame(frame: Bitmap) {
+        val mode = showing ?: return
+        // Frames of the previous size can still arrive while the terminal is being resized.
+        if (frame.width != mode.width || frame.height != mode.height) return
+        val status = DisplayLinkStatus.of(DisplayLinkNative.nativeShow(frame, SHOW_TIMEOUT_MS))
+        if (status == DisplayLinkStatus.SUCCESS) {
+            consecutiveShowFailures.set(0)
+            return
+        }
+        if (status.displayLost || consecutiveShowFailures.incrementAndGet() >= MAX_SHOW_FAILURES) {
+            Log.w(TAG, "Display lost ($status)")
+            showing = null
+            handler.post(::onMonitorLost)
+        }
+    }
+
+    private fun scan() {
+        if (attached != null) return
+        val device = findAdapter()
+        when {
+            device == null -> setState(DisplayLinkState.NoAdapter)
+            !usbManager.hasPermission(device) -> setState(DisplayLinkState.PermissionNeeded)
+            else -> attach(device)
+        }
+    }
+
+    private fun attach(device: UsbDevice) {
+        if (!initialiseSdk()) return
+        val address = UsbAddress.fromDeviceName(device.deviceName)
+            ?: return fail("Unexpected USB device name ${device.deviceName}")
+        val connection = usbManager.openDevice(device) ?: return fail("Could not open the DisplayLink adapter")
+        val status = DisplayLinkStatus.of(
+            DisplayLinkNative.nativeAttach(connection.fileDescriptor, address.busNumber, address.deviceAddress),
+        )
+        if (status != DisplayLinkStatus.SUCCESS) {
+            connection.close()
+            return fail("The DisplayLink SDK rejected the adapter ($status)")
+        }
+        attached = AttachedAdapter(device.deviceName, address, connection)
+        setState(DisplayLinkState.WaitingForMonitor)
+        // Enumeration of the adapter and its monitors finishes asynchronously.
+        handler.postDelayed(pollForMonitor, FIRST_POLL_DELAY_MS)
+    }
+
+    private fun initialiseSdk(): Boolean {
+        if (sdkReady) return true
+        val home = context.getDir("displaylink", Context.MODE_PRIVATE).absolutePath
+        val status = DisplayLinkStatus.of(DisplayLinkNative.nativeInitialise(home))
+        sdkReady = status == DisplayLinkStatus.SUCCESS
+        if (!sdkReady) fail("Could not start the DisplayLink SDK ($status)")
+        return sdkReady
+    }
+
+    private fun findMonitor() {
+        if (attached == null || showing != null) return
+        val modes = DisplayLinkNative.nativeFindDisplay()?.let(DisplayModes::parse)
+        if (modes == null) {
+            handler.postDelayed(pollForMonitor, POLL_INTERVAL_MS)
+            return
+        }
+        val mode = modes.choose()
+        val size = DisplayLinkNative.nativePowerOn(mode.width, mode.height, mode.refreshHz)
+        if (size == null || size.size != 2) {
+            handler.postDelayed(pollForMonitor, POLL_INTERVAL_MS)
+            return
+        }
+        val active = mode.copy(width = size[0], height = size[1])
+        consecutiveShowFailures.set(0)
+        showing = active
+        setState(DisplayLinkState.Active(active))
+        _activeSize.value = FrameSize(active.width, active.height)
+    }
+
+    private fun onMonitorLost() {
+        DisplayLinkNative.nativeReleaseDisplay()
+        _activeSize.value = null
+        if (attached != null) {
+            setState(DisplayLinkState.WaitingForMonitor)
+            handler.removeCallbacks(pollForMonitor)
+            handler.postDelayed(pollForMonitor, POLL_INTERVAL_MS)
+        }
+    }
+
+    private fun onDetached(deviceName: String) {
+        val adapter = attached?.takeIf { it.deviceName == deviceName } ?: return
+        handler.removeCallbacks(pollForMonitor)
+        showing = null
+        _activeSize.value = null
+        // The SDK must give the device back before its file descriptor is closed.
+        DisplayLinkNative.nativeDetach(adapter.address.busNumber, adapter.address.deviceAddress)
+        adapter.connection.close()
+        attached = null
+        scan()
+    }
+
+    private fun findAdapter(): UsbDevice? = usbManager.deviceList.values.firstOrNull { it.vendorId == DISPLAYLINK_VENDOR_ID }
+
+    private fun fail(message: String) {
+        Log.w(TAG, message)
+        setState(DisplayLinkState.Failed(message))
+    }
+
+    private fun setState(state: DisplayLinkState) {
+        _state.value = state
+    }
+
+    private companion object {
+        const val TAG = "DisplayLinkOutput"
+        const val DISPLAYLINK_VENDOR_ID = 0x17E9
+        const val SHOW_TIMEOUT_MS = 1_000
+        const val MAX_SHOW_FAILURES = 3
+        const val FIRST_POLL_DELAY_MS = 300L
+        const val POLL_INTERVAL_MS = 1_000L
+    }
+}

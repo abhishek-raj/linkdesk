@@ -3,6 +3,15 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// DisplayLink output is optional: its native code is built only after
+// scripts/fetch-displaylink-sdk.sh has put the proprietary SDK and libusb into third_party/.
+val displayLinkSdk: File = rootProject.file("third_party/displaylink-direct")
+val libusbSource: File = rootProject.file("third_party/libusb")
+val displayLinkEnabled: Boolean =
+    displayLinkSdk.resolve("include/dlsdk/dlsdk.h").isFile && libusbSource.resolve("libusb/core.c").isFile
+// DisplayLink Direct ships Android binaries for arm64 only.
+val displayLinkAbi = "arm64-v8a"
+
 android {
     namespace = "dev.rajab.linkdesk"
     compileSdk {
@@ -18,6 +27,32 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+
+        if (displayLinkEnabled) {
+            ndk { abiFilters += displayLinkAbi }
+            externalNativeBuild {
+                cmake {
+                    arguments += listOf(
+                        "-DDLSDK_ROOT=${displayLinkSdk.absolutePath}",
+                        "-DLIBUSB_ROOT=${libusbSource.absolutePath}",
+                    )
+                }
+            }
+        }
+    }
+
+    // Matches the toolchain that termux-android-dev sets up for building on the phone.
+    ndkVersion = "27.2.12479018"
+
+    if (displayLinkEnabled) {
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                version = "3.22.1"
+            }
+        }
+        // libdlsdk.so is prebuilt, so CMake does not package it.
+        sourceSets.getByName("main").jniLibs.directories.add(displayLinkSdk.resolve("libs/android-21").absolutePath)
     }
 
     buildTypes {

@@ -1,5 +1,6 @@
 package dev.rajab.linkdesk.settings
 
+import dev.rajab.linkdesk.display.FrameSize
 import dev.rajab.linkdesk.ssh.SshTarget
 
 /** Where to connect and how large to render the terminal. */
@@ -12,6 +13,8 @@ data class ConnectionSettings(
     val outputHeightPx: Int = 1080,
 ) {
     val target: SshTarget get() = SshTarget(host, port, username)
+
+    val outputSize: FrameSize get() = FrameSize(outputWidthPx, outputHeightPx)
 
     companion object {
         val PORT_RANGE = 1..65535

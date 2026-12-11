@@ -1,7 +1,9 @@
 package dev.rajab.linkdesk
 
 import android.content.Context
+import dev.rajab.linkdesk.display.CompositeFrameSink
 import dev.rajab.linkdesk.display.SurfacePreviewSink
+import dev.rajab.linkdesk.displaylink.DisplayLinkOutput
 import dev.rajab.linkdesk.input.InputCaptureController
 import dev.rajab.linkdesk.session.SessionManager
 import dev.rajab.linkdesk.settings.SettingsRepository
@@ -12,6 +14,7 @@ import dev.rajab.linkdesk.ssh.SshConnector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 
 /** Application-wide objects, created once and shared by the UI and the input service. */
@@ -29,11 +32,24 @@ class AppContainer(context: Context) {
 
     val previewSink = SurfacePreviewSink()
 
-    val sessionManager = SessionManager(SshConnector(clientKeyStore, knownHosts), previewSink)
+    val displayLink = DisplayLinkOutput(context)
+
+    val sessionManager = SessionManager(
+        SshConnector(clientKeyStore, knownHosts),
+        CompositeFrameSink(listOf(previewSink, displayLink)),
+    )
 
     val inputCapture = InputCaptureController(sessionManager.state, appScope)
 
     init {
         previewSink.onSurfaceReady = { sessionManager.requestRedraw() }
+        appScope.launch {
+            displayLink.activeSize.collect { size ->
+                sessionManager.setDisplaySize(size)
+                // A newly powered-on monitor needs a frame even if the terminal is idle.
+                sessionManager.requestRedraw()
+            }
+        }
+        displayLink.start()
     }
 }

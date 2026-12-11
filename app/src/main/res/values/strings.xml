@@ -30,6 +30,15 @@
     <string name="capture_switch">Send external keyboard and mouse to the terminal</string>
     <string name="capture_hint">Toggle with %1$s on the keyboard, or tap Release in the notification. The touchscreen always stays with the phone.</string>
 
+    <string name="displaylink_title">External display (DisplayLink)</string>
+    <string name="displaylink_not_in_build">Not included in this build. Run scripts/fetch-displaylink-sdk.sh and rebuild; see the README.</string>
+    <string name="displaylink_no_adapter">No DisplayLink adapter connected.</string>
+    <string name="displaylink_permission_needed">A DisplayLink adapter is connected. Allow LinkDesk to use it.</string>
+    <string name="displaylink_waiting_for_monitor">Adapter ready. Waiting for a monitor…</string>
+    <string name="displaylink_active">Showing the terminal at %1$d×%2$d, %3$d Hz.</string>
+    <string name="action_allow_usb">Allow USB access</string>
+    <string name="action_rescan">Check again</string>
+
     <string name="preview_title">Preview</string>
     <string name="preview_stats">frames %1$d · shown %2$d · no surface %3$d · lock failed %4$d · content %5$s</string>
 

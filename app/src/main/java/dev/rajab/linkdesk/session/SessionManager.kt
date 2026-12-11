@@ -3,6 +3,7 @@ package dev.rajab.linkdesk.session
 import android.graphics.Typeface
 import com.termux.view.TerminalRenderer
 import dev.rajab.linkdesk.display.FrameSink
+import dev.rajab.linkdesk.display.FrameSize
 import dev.rajab.linkdesk.input.MouseSample
 import dev.rajab.linkdesk.settings.ConnectionSettings
 import dev.rajab.linkdesk.ssh.HostKeyMismatchException
@@ -47,14 +48,29 @@ class SessionManager(
     private var generation = 0
     private var terminal: RemoteTerminal? = null
 
+    // Guarded by lock. An external display's resolution, which takes precedence over the
+    // configured output size.
+    private var displaySize: FrameSize? = null
+    private var configuredSize = ConnectionSettings().outputSize
+
     fun connect(settings: ConnectionSettings) {
-        val attempt = synchronized(lock) {
+        val (attempt, size) = synchronized(lock) {
             val current = _state.value
             if (current is SessionState.Connecting || current is SessionState.Connected) return
             _state.value = SessionState.Connecting(settings.target)
-            ++generation
+            configuredSize = settings.outputSize
+            ++generation to outputSizeLocked()
         }
-        connectExecutor.execute { open(settings, attempt) }
+        connectExecutor.execute { open(settings, size, attempt) }
+    }
+
+    /** Renders at [size] (an external display's resolution), or the configured size if null. */
+    fun setDisplaySize(size: FrameSize?) {
+        val (session, output) = synchronized(lock) {
+            displaySize = size
+            terminal to outputSizeLocked()
+        }
+        session?.resize(output.width, output.height)
     }
 
     fun disconnect() {
@@ -78,28 +94,31 @@ class SessionManager(
 
     private fun currentTerminal(): RemoteTerminal? = synchronized(lock) { terminal }
 
-    private fun open(settings: ConnectionSettings, attempt: Int) {
+    private fun outputSizeLocked(): FrameSize = displaySize ?: configuredSize
+
+    private fun open(settings: ConnectionSettings, size: FrameSize, attempt: Int) {
         try {
             val renderer = TerminalRenderer(settings.textSizePx, Typeface.MONOSPACE)
-            val layout = TerminalLayout(
-                settings.outputWidthPx,
-                settings.outputHeightPx,
-                renderer.fontWidth,
-                renderer.fontLineSpacing,
-            )
+            val layout = TerminalLayout(size.width, size.height, renderer.fontWidth, renderer.fontLineSpacing)
             val channel = connector.open(
                 settings.target,
                 PtySize(layout.columns, layout.rows, layout.widthPx, layout.heightPx),
             )
             val session = RemoteTerminal(channel, renderer, layout, sink, TerminalListener(attempt))
             val accepted = synchronized(lock) {
-                if (attempt != generation) return@synchronized false
+                if (attempt != generation) return@synchronized null
                 terminal = session
                 _state.value = SessionState.Connected(settings.target, channel.hostKeyFingerprint)
-                true
+                outputSizeLocked()
             }
             // Disconnected while connecting: drop the new session without holding the lock.
-            if (accepted) session.start() else session.close()
+            if (accepted == null) {
+                session.close()
+                return
+            }
+            session.start()
+            // A display may have connected while the session was opening.
+            session.resize(accepted.width, accepted.height)
         } catch (e: Exception) {
             synchronized(lock) {
                 if (attempt == generation) _state.value = SessionState.Failed(describe(e, settings.target))
