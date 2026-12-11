@@ -1,0 +1,288 @@
+package dev.rajab.linkdesk.terminal
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
+import android.view.KeyEvent
+import com.termux.terminal.KeyHandler
+import com.termux.terminal.TerminalEmulator
+import com.termux.terminal.TerminalOutput
+import com.termux.terminal.TextStyle
+import com.termux.view.TerminalRenderer
+import dev.rajab.linkdesk.display.FrameSink
+import dev.rajab.linkdesk.input.MouseSample
+import dev.rajab.linkdesk.input.PointerAction
+import dev.rajab.linkdesk.input.PointerTracker
+import dev.rajab.linkdesk.ssh.ShellChannel
+import java.io.Closeable
+import java.io.IOException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.roundToInt
+
+/**
+ * Runs a terminal emulator against a remote shell and renders it into fixed-size frames.
+ *
+ * Threading: the emulator, renderer and frame are confined to one terminal thread. A reader
+ * thread feeds remote output to it, and a writer thread sends input, so slow network I/O
+ * never stalls rendering. Public methods may be called from any thread.
+ */
+class RemoteTerminal(
+    private val channel: ShellChannel,
+    private val renderer: TerminalRenderer,
+    private val layout: TerminalLayout,
+    private val sink: FrameSink,
+    private val listener: Listener,
+) : Closeable {
+
+    interface Listener {
+        /** Called on the terminal thread. */
+        fun onTitleChanged(title: String?)
+
+        /** Called once, on the terminal thread, when the remote side ends the session; not after [close]. */
+        fun onClosed(error: Throwable?)
+    }
+
+    private val closed = AtomicBoolean(false)
+
+    // The emulator calls back into ChannelOutput from its own constructor, before this object's
+    // later fields exist; callbacks are ignored until start(), which renders the first frame anyway.
+    @Volatile
+    private var started = false
+
+    // Pipeline counters, reported by debugSummary() for diagnosing a stalled terminal.
+    private val bytesRead = AtomicLong()
+    private val postsDropped = AtomicLong()
+    private val renderRequests = AtomicLong()
+    private val renders = AtomicLong()
+    private val terminalThread = HandlerThread("terminal").apply { start() }
+    private val handler = Handler(terminalThread.looper)
+    private val writer: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "terminal-writer") }
+    private val reader = Thread(::readLoop, "terminal-reader")
+
+    private val emulator = TerminalEmulator(
+        ChannelOutput(),
+        layout.columns,
+        layout.rows,
+        layout.cellWidthPx.roundToInt(),
+        layout.cellHeightPx,
+        TRANSCRIPT_ROWS,
+        EmulatorClient,
+    )
+    private val frame = Bitmap.createBitmap(layout.widthPx, layout.heightPx, Bitmap.Config.ARGB_8888)
+    private val canvas = Canvas(frame)
+    private val pointer = PointerTracker(layout.widthPx, layout.heightPx)
+    private val mouse = MouseReporter()
+    private val cursor = PointerCursor(layout.cellHeightPx)
+
+    private var pointerVisible = false
+
+    /** Scrollback position: 0 shows the live screen, negative values show older output. */
+    private var topRow = 0
+    private var renderScheduled = false
+    private var lastRenderAt = 0L
+    private val renderRunnable = Runnable(::render)
+
+    fun start() {
+        started = true
+        reader.start()
+        requestRedraw()
+    }
+
+    fun sendKey(key: KeyInput) = post {
+        val bytes = TerminalKeyEncoder.encode(key, keyModes()) ?: return@post
+        scrollTo(0)
+        send(bytes)
+    }
+
+    fun sendMouse(sample: MouseSample) = post {
+        pointer.process(sample).forEach(::handlePointerAction)
+    }
+
+    /** Releases held mouse buttons, e.g. when input capture stops mid-drag. */
+    fun releasePointer() = post {
+        pointer.releaseAll().forEach(::handlePointerAction)
+    }
+
+    fun requestRedraw() = post(::scheduleRender)
+
+    override fun close() {
+        if (closed.compareAndSet(false, true)) releaseResources()
+    }
+
+    private fun readLoop() {
+        val buffer = ByteArray(READ_BUFFER_BYTES)
+        val error = try {
+            while (true) {
+                val count = channel.input.read(buffer)
+                if (count < 0) break
+                bytesRead.addAndGet(count.toLong())
+                val chunk = buffer.copyOf(count)
+                post {
+                    emulator.append(chunk, chunk.size)
+                    scheduleRender()
+                }
+            }
+            null
+        } catch (e: IOException) {
+            e
+        }
+        post { finish(error) }
+    }
+
+    private fun finish(error: Throwable?) {
+        if (closed.compareAndSet(false, true)) {
+            releaseResources()
+            listener.onClosed(error)
+        }
+    }
+
+    private fun releaseResources() {
+        // Closing talks to the server, and close() may be called from the main thread.
+        Thread({ runCatching { channel.close() } }, "terminal-close").start()
+        writer.shutdownNow()
+        terminalThread.quitSafely()
+    }
+
+    private fun send(bytes: ByteArray) {
+        if (closed.get()) return
+        try {
+            writer.execute {
+                try {
+                    channel.output.write(bytes)
+                    channel.output.flush()
+                } catch (e: IOException) {
+                    post { finish(e) }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            // Closed concurrently; the input is no longer wanted.
+        }
+    }
+
+    private fun handlePointerAction(action: PointerAction) {
+        if (action is PointerAction.Moved) {
+            pointerVisible = true
+            scheduleRender()
+        }
+        val cell = layout.cellAt(pointer.x, pointer.y)
+        val modes = MouseModes(emulator.isMouseTrackingActive, emulator.isAlternateBufferActive)
+        for (command in mouse.translate(action, cell, modes)) {
+            when (command) {
+                is MouseCommand.Report ->
+                    emulator.sendMouseEvent(command.button, command.cell.column, command.cell.row, command.pressed)
+                is MouseCommand.ArrowKeys -> {
+                    val keyCode = if (command.up) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
+                    val keys = keyModes()
+                    val code = KeyHandler.getCode(keyCode, 0, keys.cursorKeysApplication, keys.keypadApplication)
+                    send(code.repeat(command.count).toByteArray(Charsets.UTF_8))
+                }
+                is MouseCommand.ScrollTranscript -> scrollTo(topRow - command.rows)
+            }
+        }
+    }
+
+    private fun scrollTo(row: Int) {
+        val clamped = row.coerceIn(-emulator.screen.activeTranscriptRows, 0)
+        if (clamped == topRow) return
+        topRow = clamped
+        scheduleRender()
+    }
+
+    private fun keyModes() = KeyModes(emulator.isCursorKeysApplicationMode, emulator.isKeypadApplicationMode)
+
+    /** Coalesces redraws to at most one per frame interval. */
+    private fun scheduleRender() {
+        renderRequests.incrementAndGet()
+        if (renderScheduled) return
+        renderScheduled = true
+        val delay = (lastRenderAt + FRAME_INTERVAL_MS - SystemClock.uptimeMillis()).coerceAtLeast(0L)
+        handler.postDelayed(renderRunnable, delay)
+    }
+
+    private fun render() {
+        renders.incrementAndGet()
+        renderScheduled = false
+        lastRenderAt = SystemClock.uptimeMillis()
+        canvas.drawColor(emulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND])
+        renderer.render(emulator, canvas, topRow, NO_SELECTION, NO_SELECTION, NO_SELECTION, NO_SELECTION)
+        if (pointerVisible) cursor.draw(canvas, pointer.x, pointer.y)
+        sink.onFrame(frame)
+    }
+
+    private fun post(block: () -> Unit) {
+        if (closed.get() || !handler.post(block)) postsDropped.incrementAndGet()
+    }
+
+    fun debugSummary(): String =
+        "closed=${closed.get()} bytesRead=${bytesRead.get()} renderRequests=${renderRequests.get()} " +
+            "renders=${renders.get()} postsDropped=${postsDropped.get()} " +
+            "terminalThreadAlive=${terminalThread.isAlive} readerAlive=${reader.isAlive}"
+
+    /** Bytes the emulator itself sends (replies to queries, mouse reports) go to the shell too. */
+    private inner class ChannelOutput : TerminalOutput() {
+        override fun write(data: ByteArray, offset: Int, count: Int) = send(data.copyOfRange(offset, offset + count))
+
+        override fun titleChanged(oldTitle: String?, newTitle: String?) = listener.onTitleChanged(newTitle)
+
+        // OSC 52 clipboard access is not supported yet.
+        override fun onCopyTextToClipboard(text: String?) = Unit
+
+        override fun onPasteTextFromClipboard() = Unit
+
+        override fun onBell() = Unit
+
+        override fun onColorsChanged() {
+            if (started) scheduleRender()
+        }
+    }
+
+    private companion object {
+        const val TRANSCRIPT_ROWS = 2000
+        const val READ_BUFFER_BYTES = 8192
+        const val FRAME_INTERVAL_MS = 16L
+        const val NO_SELECTION = -1
+    }
+}
+
+/** The mouse cursor drawn into frames; the external display has no cursor of its own. */
+private class PointerCursor(cellHeightPx: Int) {
+    private val scale = cellHeightPx / ARROW_HEIGHT
+    private val arrow = Path().apply {
+        moveTo(0f, 0f)
+        lineTo(0f, 16f)
+        lineTo(4f, 12f)
+        lineTo(7f, 19f)
+        lineTo(9.5f, 18f)
+        lineTo(6.5f, 11f)
+        lineTo(11.5f, 11f)
+        close()
+    }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.BLACK
+        style = Paint.Style.STROKE
+        strokeWidth = 1f
+    }
+
+    fun draw(canvas: Canvas, x: Float, y: Float) {
+        canvas.save()
+        canvas.translate(x, y)
+        canvas.scale(scale, scale)
+        canvas.drawPath(arrow, fill)
+        canvas.drawPath(arrow, outline)
+        canvas.restore()
+    }
+
+    private companion object {
+        const val ARROW_HEIGHT = 19f
+    }
+}

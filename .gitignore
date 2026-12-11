@@ -1,0 +1,10 @@
+build/
+.gradle/
+.kotlin/
+local.properties
+
+# Editor / OS noise
+.idea/
+*.iml
+.vscode/
+.DS_Store

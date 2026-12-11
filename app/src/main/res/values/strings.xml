@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LinkDesk</string>
+
+    <string name="status_disconnected">Not connected</string>
+    <string name="status_connecting">Connecting to %1$s…</string>
+    <string name="status_connected">Connected to %1$s</string>
+    <string name="status_host_key">Host key %1$s</string>
+
+    <string name="field_host">Host</string>
+    <string name="field_port">Port</string>
+    <string name="field_username">Username</string>
+    <string name="field_text_size">Text px</string>
+    <string name="field_width">Width px</string>
+    <string name="field_height">Height px</string>
+
+    <string name="action_connect">Connect</string>
+    <string name="action_disconnect">Disconnect</string>
+    <string name="action_forget_host_key">Forget saved host key</string>
+    <string name="action_copy_key">Copy key</string>
+    <string name="action_copy_diagnostics">Copy diagnostics</string>
+    <string name="action_open_accessibility_settings">Open accessibility settings</string>
+
+    <string name="key_title">This app\'s SSH key</string>
+    <string name="key_instructions">Add this line to ~/.ssh/authorized_keys on the server. For Termux: pkg install openssh, append the line, then run sshd (port 8022).</string>
+    <string name="key_loading">Loading…</string>
+
+    <string name="capture_title">Keyboard and mouse</string>
+    <string name="capture_service_off">Turn on \"LinkDesk input capture\" in Accessibility settings so external keyboards and mice can control the terminal while you use other apps.</string>
+    <string name="capture_switch">Send external keyboard and mouse to the terminal</string>
+    <string name="capture_hint">Toggle with %1$s on the keyboard, or tap Release in the notification. The touchscreen always stays with the phone.</string>
+
+    <string name="preview_title">Preview</string>
+    <string name="preview_stats">frames %1$d · shown %2$d · no surface %3$d · lock failed %4$d · content %5$s</string>
+
+    <string name="input_capture_service_label">LinkDesk input capture</string>
+    <string name="input_capture_service_description">While capture is on, sends key presses and mouse movement from external keyboards and mice to your LinkDesk terminal session instead of the phone. The touchscreen and the phone\'s own buttons are never captured. Nothing is read from other apps\' screens.</string>
+
+    <string name="capture_channel_name">Input capture</string>
+    <string name="capture_notification_title">Keyboard and mouse go to LinkDesk</string>
+    <string name="capture_notification_text">Press %1$s or tap Release to give them back to the phone.</string>
+    <string name="capture_release">Release</string>
+</resources>

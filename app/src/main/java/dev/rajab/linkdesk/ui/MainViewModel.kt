@@ -1,0 +1,51 @@
+package dev.rajab.linkdesk.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.rajab.linkdesk.AppContainer
+import dev.rajab.linkdesk.diagnostics.DiagnosticsReport
+import dev.rajab.linkdesk.settings.ConnectionSettings
+import dev.rajab.linkdesk.session.SessionState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainViewModel(private val container: AppContainer) : ViewModel() {
+    val settings: StateFlow<ConnectionSettings> = container.settingsRepository.settings
+    val sessionState: StateFlow<SessionState> = container.sessionManager.state
+    val captureActive: StateFlow<Boolean> = container.inputCapture.captureActive
+    val inputServiceConnected: StateFlow<Boolean> = container.inputCapture.serviceConnected
+
+    private val _publicKey = MutableStateFlow<String?>(null)
+
+    /** The app's public key in authorized_keys format; null until loaded. */
+    val publicKey: StateFlow<String?> = _publicKey.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            _publicKey.value = withContext(Dispatchers.IO) { container.clientKeyStore.authorizedKeysLine() }
+        }
+    }
+
+    fun connect(settings: ConnectionSettings) {
+        container.settingsRepository.save(settings)
+        container.sessionManager.connect(settings)
+    }
+
+    fun disconnect() = container.sessionManager.disconnect()
+
+    fun setCaptureRequested(enabled: Boolean) = container.inputCapture.setCaptureRequested(enabled)
+
+    fun forgetHostKey(host: String, port: Int) = container.knownHosts.forget(host, port)
+
+    suspend fun diagnostics(): String = withContext(Dispatchers.IO) {
+        DiagnosticsReport.build(
+            "session=${sessionState.value}\ncapture=${captureActive.value}\n" +
+                "service=${inputServiceConnected.value}\npreview=${container.previewSink.stats.value}\n" +
+                "terminal=${container.sessionManager.debugSummary()}",
+        )
+    }
+}
