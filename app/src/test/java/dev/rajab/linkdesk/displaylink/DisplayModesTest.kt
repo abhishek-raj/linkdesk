@@ -1,5 +1,6 @@
 package dev.rajab.linkdesk.displaylink
 
+import dev.rajab.linkdesk.display.DisplayMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -33,5 +34,20 @@ class DisplayModesTest {
     @Test
     fun `falls back to the preferred mode when nothing fits`() {
         assertEquals(uhd, DisplayModes(uhd, listOf(uhd)).choose())
+    }
+
+    @Test
+    fun `uses a requested mode only when the monitor supports it`() {
+        val modes = DisplayModes(qhd, listOf(qhd, fullHd))
+
+        assertEquals(fullHd, modes.choose(requested = fullHd))
+        assertEquals(qhd, modes.choose(requested = DisplayMode(1280, 720, 60)))
+    }
+
+    @Test
+    fun `lists distinct modes largest and fastest first`() {
+        val modes = DisplayModes(qhd, listOf(fullHd, qhd30, qhd, fullHd))
+
+        assertEquals(listOf(qhd, qhd30, fullHd), modes.all)
     }
 }

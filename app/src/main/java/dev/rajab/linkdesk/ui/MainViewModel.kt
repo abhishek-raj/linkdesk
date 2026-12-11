@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.rajab.linkdesk.AppContainer
 import dev.rajab.linkdesk.diagnostics.DiagnosticsReport
+import dev.rajab.linkdesk.display.DisplayMode
 import dev.rajab.linkdesk.display.FrameSize
 import dev.rajab.linkdesk.displaylink.DisplayLinkState
 import dev.rajab.linkdesk.settings.ConnectionSettings
@@ -22,6 +23,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val inputServiceConnected: StateFlow<Boolean> = container.inputCapture.serviceConnected
     val displayLinkState: StateFlow<DisplayLinkState> = container.displayLink.state
     val displaySize: StateFlow<FrameSize?> = container.displayLink.activeSize
+    val displayLinkEnabled: StateFlow<Boolean> = container.displayLink.enabled
 
     private val _publicKey = MutableStateFlow<String?>(null)
 
@@ -41,6 +43,16 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun disconnect() = container.sessionManager.disconnect()
 
+    /** Grows or shrinks the terminal text by [steps] increments, live if connected. */
+    fun changeTextSize(steps: Int) {
+        val current = settings.value
+        val size = (current.textSizePx + steps * ConnectionSettings.TEXT_SIZE_STEP)
+            .coerceIn(ConnectionSettings.TEXT_SIZE_RANGE)
+        if (size == current.textSizePx) return
+        container.settingsRepository.save(current.copy(textSizePx = size))
+        container.sessionManager.setTextSize(size)
+    }
+
     fun setCaptureRequested(enabled: Boolean) = container.inputCapture.setCaptureRequested(enabled)
 
     fun forgetHostKey(host: String, port: Int) = container.knownHosts.forget(host, port)
@@ -48,6 +60,11 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun requestDisplayLinkPermission() = container.displayLink.requestPermission()
 
     fun rescanDisplayLink() = container.displayLink.rescan()
+
+    fun setDisplayLinkEnabled(enabled: Boolean) = container.displayLink.setEnabled(enabled)
+
+    /** Saves the monitor's mode (null: automatic), which switches the monitor if it is on. */
+    fun setMonitorMode(mode: DisplayMode?) = container.settingsRepository.save(settings.value.copy(monitorMode = mode))
 
     suspend fun diagnostics(): String = withContext(Dispatchers.IO) {
         DiagnosticsReport.build(

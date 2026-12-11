@@ -10,9 +10,12 @@
     <string name="field_host">Host</string>
     <string name="field_port">Port</string>
     <string name="field_username">Username</string>
-    <string name="field_text_size">Text px</string>
-    <string name="field_width">Width px</string>
-    <string name="field_height">Height px</string>
+    <string name="field_width">Width without monitor</string>
+    <string name="field_height">Height without monitor</string>
+
+    <string name="text_size_label">Text size</string>
+    <string name="text_size_value">%1$d px</string>
+    <string name="text_size_grid">%1$d columns × %2$d lines</string>
 
     <string name="action_connect">Connect</string>
     <string name="action_disconnect">Disconnect</string>
@@ -34,6 +37,11 @@
     <string name="displaylink_not_in_build">Not included in this build. Run scripts/fetch-displaylink-sdk.sh and rebuild; see the README.</string>
     <string name="displaylink_no_adapter">No DisplayLink adapter connected.</string>
     <string name="displaylink_permission_needed">A DisplayLink adapter is connected. Allow LinkDesk to use it.</string>
+    <string name="displaylink_switch">Send the terminal to the monitor</string>
+    <string name="monitor_mode_label">Resolution</string>
+    <string name="monitor_mode_auto">Auto (%1$s)</string>
+    <string name="monitor_mode_auto_item">Auto (native, at most 2560 × 1440)</string>
+    <string name="displaylink_stopped">Stopped. The adapter stays connected; switch on to resume.</string>
     <string name="displaylink_waiting_for_monitor">Adapter ready. Waiting for a monitor…</string>
     <string name="displaylink_active">Showing the terminal at %1$d×%2$d, %3$d Hz.</string>
     <string name="action_allow_usb">Allow USB access</string>

@@ -25,7 +25,14 @@ import java.util.concurrent.Executors
 sealed interface SessionState {
     data object Disconnected : SessionState
     data class Connecting(val target: SshTarget) : SessionState
-    data class Connected(val target: SshTarget, val hostKeyFingerprint: String, val title: String? = null) : SessionState
+    data class Connected(
+        val target: SshTarget,
+        val hostKeyFingerprint: String,
+        val title: String? = null,
+        /** The terminal grid, once known. */
+        val columns: Int = 0,
+        val rows: Int = 0,
+    ) : SessionState
     data class Failed(val message: String) : SessionState
 }
 
@@ -52,6 +59,7 @@ class SessionManager(
     // configured output size.
     private var displaySize: FrameSize? = null
     private var configuredSize = ConnectionSettings().outputSize
+    private var textSizePx = ConnectionSettings().textSizePx
 
     fun connect(settings: ConnectionSettings) {
         val (attempt, size) = synchronized(lock) {
@@ -59,6 +67,7 @@ class SessionManager(
             if (current is SessionState.Connecting || current is SessionState.Connected) return
             _state.value = SessionState.Connecting(settings.target)
             configuredSize = settings.outputSize
+            textSizePx = settings.textSizePx
             ++generation to outputSizeLocked()
         }
         connectExecutor.execute { open(settings, size, attempt) }
@@ -71,6 +80,15 @@ class SessionManager(
             terminal to outputSizeLocked()
         }
         session?.resize(output.width, output.height)
+    }
+
+    /** Changes the font size, live if connected; fewer pixels per character fit more text. */
+    fun setTextSize(textSizePx: Int) {
+        val session = synchronized(lock) {
+            this.textSizePx = textSizePx
+            terminal
+        }
+        session?.setTextSize(textSizePx)
     }
 
     fun disconnect() {
@@ -109,7 +127,7 @@ class SessionManager(
                 if (attempt != generation) return@synchronized null
                 terminal = session
                 _state.value = SessionState.Connected(settings.target, channel.hostKeyFingerprint)
-                outputSizeLocked()
+                outputSizeLocked() to textSizePx
             }
             // Disconnected while connecting: drop the new session without holding the lock.
             if (accepted == null) {
@@ -117,8 +135,10 @@ class SessionManager(
                 return
             }
             session.start()
-            // A display may have connected while the session was opening.
-            session.resize(accepted.width, accepted.height)
+            // A display may have connected, or the text size changed, while the session was opening.
+            val (size, textSize) = accepted
+            session.resize(size.width, size.height)
+            if (textSize != settings.textSizePx) session.setTextSize(textSize)
         } catch (e: Exception) {
             synchronized(lock) {
                 if (attempt == generation) _state.value = SessionState.Failed(describe(e, settings.target))
@@ -131,6 +151,13 @@ class SessionManager(
             val current = _state.value
             if (attempt == generation && current is SessionState.Connected) {
                 _state.value = current.copy(title = title)
+            }
+        }
+
+        override fun onGridChanged(columns: Int, rows: Int) = synchronized(lock) {
+            val current = _state.value
+            if (attempt == generation && current is SessionState.Connected) {
+                _state.value = current.copy(columns = columns, rows = rows)
             }
         }
 

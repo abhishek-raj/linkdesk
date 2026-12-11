@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Typeface
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -38,7 +39,7 @@ import kotlin.math.roundToInt
  */
 class RemoteTerminal(
     private val channel: ShellChannel,
-    private val renderer: TerminalRenderer,
+    initialRenderer: TerminalRenderer,
     initialLayout: TerminalLayout,
     private val sink: FrameSink,
     private val listener: Listener,
@@ -47,6 +48,9 @@ class RemoteTerminal(
     interface Listener {
         /** Called on the terminal thread. */
         fun onTitleChanged(title: String?)
+
+        /** Called on the terminal thread when the character grid is first set up and when it changes. */
+        fun onGridChanged(columns: Int, rows: Int)
 
         /** Called once, on the terminal thread, when the remote side ends the session; not after [close]. */
         fun onClosed(error: Throwable?)
@@ -78,13 +82,14 @@ class RemoteTerminal(
         TRANSCRIPT_ROWS,
         EmulatorClient,
     )
-    // Replaced on resize; confined to the terminal thread afterwards.
+    // Replaced on resize and text size changes; confined to the terminal thread afterwards.
+    private var renderer = initialRenderer
     private var layout = initialLayout
     private var frame = createFrame(initialLayout)
     private var canvas = Canvas(frame)
     private var pointer = PointerTracker(initialLayout.widthPx, initialLayout.heightPx)
     private val mouse = MouseReporter()
-    private val cursor = PointerCursor(initialLayout.cellHeightPx)
+    private var cursor = PointerCursor(initialLayout.cellHeightPx)
 
     private var pointerVisible = false
 
@@ -97,6 +102,7 @@ class RemoteTerminal(
     fun start() {
         started = true
         reader.start()
+        post { listener.onGridChanged(layout.columns, layout.rows) }
         requestRedraw()
     }
 
@@ -119,16 +125,16 @@ class RemoteTerminal(
 
     /** Renders at a new frame size from now on, e.g. a monitor's resolution; the grid follows. */
     fun resize(widthPx: Int, heightPx: Int) = post {
-        if (widthPx == layout.widthPx && heightPx == layout.heightPx) return@post
-        pointer.releaseAll().forEach(::handlePointerAction)
-        layout = TerminalLayout(widthPx, heightPx, layout.cellWidthPx, layout.cellHeightPx)
-        frame = createFrame(layout)
-        canvas = Canvas(frame)
-        pointer = PointerTracker(widthPx, heightPx)
-        emulator.resize(layout.columns, layout.rows, layout.cellWidthPx.roundToInt(), layout.cellHeightPx)
-        scrollTo(topRow)
-        val size = PtySize(layout.columns, layout.rows, widthPx, heightPx)
-        onWriter { channel.resize(size) }
+        applyLayout(TerminalLayout(widthPx, heightPx, layout.cellWidthPx, layout.cellHeightPx))
+    }
+
+    /** Switches to a new font size in pixels; the grid gains or loses rows and columns to fit. */
+    fun setTextSize(textSizePx: Int) = post {
+        val newRenderer = TerminalRenderer(textSizePx, Typeface.MONOSPACE)
+        renderer = newRenderer
+        cursor = PointerCursor(newRenderer.fontLineSpacing)
+        applyLayout(TerminalLayout(layout.widthPx, layout.heightPx, newRenderer.fontWidth, newRenderer.fontLineSpacing))
+        // The grid may be unchanged while the glyphs still need redrawing.
         scheduleRender()
     }
 
@@ -211,6 +217,23 @@ class RemoteTerminal(
                 is MouseCommand.ScrollTranscript -> scrollTo(topRow - command.rows)
             }
         }
+    }
+
+    private fun applyLayout(newLayout: TerminalLayout) {
+        if (newLayout == layout) return
+        if (newLayout.widthPx != layout.widthPx || newLayout.heightPx != layout.heightPx) {
+            pointer.releaseAll().forEach(::handlePointerAction)
+            frame = createFrame(newLayout)
+            canvas = Canvas(frame)
+            pointer = PointerTracker(newLayout.widthPx, newLayout.heightPx)
+        }
+        layout = newLayout
+        emulator.resize(layout.columns, layout.rows, layout.cellWidthPx.roundToInt(), layout.cellHeightPx)
+        scrollTo(topRow)
+        val size = PtySize(layout.columns, layout.rows, layout.widthPx, layout.heightPx)
+        onWriter { channel.resize(size) }
+        listener.onGridChanged(layout.columns, layout.rows)
+        scheduleRender()
     }
 
     private fun scrollTo(row: Int) {

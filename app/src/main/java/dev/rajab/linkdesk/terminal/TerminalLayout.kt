@@ -10,7 +10,7 @@ data class Cell(val column: Int, val row: Int)
  *
  * Any space left over after whole cells is unused at the right/bottom edge.
  */
-class TerminalLayout(
+data class TerminalLayout(
     val widthPx: Int,
     val heightPx: Int,
     val cellWidthPx: Float,

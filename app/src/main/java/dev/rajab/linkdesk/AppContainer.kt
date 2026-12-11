@@ -14,6 +14,8 @@ import dev.rajab.linkdesk.ssh.SshConnector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -49,6 +51,12 @@ class AppContainer(context: Context) {
                 // A newly powered-on monitor needs a frame even if the terminal is idle.
                 sessionManager.requestRedraw()
             }
+        }
+        appScope.launch {
+            settingsRepository.settings
+                .map { it.monitorMode }
+                .distinctUntilChanged()
+                .collect(displayLink::setRequestedMode)
         }
         displayLink.start()
     }

@@ -2,6 +2,7 @@ package dev.rajab.linkdesk.settings
 
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import dev.rajab.linkdesk.display.DisplayMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +19,8 @@ class SettingsRepository(private val preferences: SharedPreferences) {
             putInt(KEY_TEXT_SIZE, settings.textSizePx)
             putInt(KEY_OUTPUT_WIDTH, settings.outputWidthPx)
             putInt(KEY_OUTPUT_HEIGHT, settings.outputHeightPx)
+            val monitorMode = settings.monitorMode
+            if (monitorMode == null) remove(KEY_MONITOR_MODE) else putString(KEY_MONITOR_MODE, monitorMode.serialize())
         }
         _settings.value = settings
     }
@@ -31,6 +34,7 @@ class SettingsRepository(private val preferences: SharedPreferences) {
             textSizePx = preferences.getInt(KEY_TEXT_SIZE, defaults.textSizePx),
             outputWidthPx = preferences.getInt(KEY_OUTPUT_WIDTH, defaults.outputWidthPx),
             outputHeightPx = preferences.getInt(KEY_OUTPUT_HEIGHT, defaults.outputHeightPx),
+            monitorMode = preferences.getString(KEY_MONITOR_MODE, null)?.let(DisplayMode::parse),
         )
     }
 
@@ -41,5 +45,6 @@ class SettingsRepository(private val preferences: SharedPreferences) {
         const val KEY_TEXT_SIZE = "text_size_px"
         const val KEY_OUTPUT_WIDTH = "output_width_px"
         const val KEY_OUTPUT_HEIGHT = "output_height_px"
+        const val KEY_MONITOR_MODE = "monitor_mode"
     }
 }

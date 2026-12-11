@@ -12,6 +12,7 @@ import android.hardware.usb.UsbManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
+import dev.rajab.linkdesk.display.DisplayMode
 import dev.rajab.linkdesk.display.FrameSink
 import dev.rajab.linkdesk.display.FrameSize
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,7 +26,11 @@ sealed interface DisplayLinkState {
     data object NoAdapter : DisplayLinkState
     data object PermissionNeeded : DisplayLinkState
     data object WaitingForMonitor : DisplayLinkState
-    data class Active(val mode: DisplayMode) : DisplayLinkState
+
+    /** An adapter is connected, but the user stopped sending the terminal to it. */
+    data object Stopped : DisplayLinkState
+    /** Showing the terminal in [mode]; [modes] describes what the monitor supports. */
+    data class Active(val mode: DisplayMode, val modes: DisplayModes) : DisplayLinkState
     data class Failed(val message: String) : DisplayLinkState
 }
 
@@ -47,6 +52,15 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
 
     /** The monitor's resolution while it is active; terminal frames should be rendered at it. */
     val activeSize: StateFlow<FrameSize?> = _activeSize.asStateFlow()
+
+    private val _enabled = MutableStateFlow(true)
+
+    /** Whether the terminal should be sent to a connected monitor. */
+    val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
+
+    // The user's chosen monitor mode; null picks one automatically. Read on the displaylink thread.
+    @Volatile
+    private var requestedMode: DisplayMode? = null
 
     private val usbManager = context.getSystemService(UsbManager::class.java)
     private val thread = HandlerThread("displaylink").apply { start() }
@@ -110,6 +124,36 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
         usbManager.requestPermission(device, pendingIntent)
     }
 
+    /** Starts or stops sending the terminal to the monitor; the adapter stays connected. */
+    fun setEnabled(enabled: Boolean) {
+        if (!DisplayLinkNative.available) return
+        _enabled.value = enabled
+        handler.post {
+            if (enabled) {
+                if (attached == null) scan() else waitForMonitor(delayMs = 0)
+            } else {
+                handler.removeCallbacks(pollForMonitor)
+                showing = null
+                DisplayLinkNative.nativeReleaseDisplay()
+                _activeSize.value = null
+                if (attached != null) setState(DisplayLinkState.Stopped)
+            }
+        }
+    }
+
+    /** Uses [mode] (null: automatic) from now on, switching a monitor that is already on. */
+    fun setRequestedMode(mode: DisplayMode?) {
+        if (!DisplayLinkNative.available || mode == requestedMode) return
+        requestedMode = mode
+        handler.post {
+            val active = _state.value as? DisplayLinkState.Active ?: return@post
+            if (active.modes.choose(mode) == active.mode) return@post
+            showing = null
+            DisplayLinkNative.nativeReleaseDisplay()
+            waitForMonitor(delayMs = 0)
+        }
+    }
+
     override fun onFrame(frame: Bitmap) {
         val mode = showing ?: return
         // Frames of the previous size can still arrive while the terminal is being resized.
@@ -149,9 +193,14 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
             return fail("The DisplayLink SDK rejected the adapter ($status)")
         }
         attached = AttachedAdapter(device.deviceName, address, connection)
-        setState(DisplayLinkState.WaitingForMonitor)
         // Enumeration of the adapter and its monitors finishes asynchronously.
-        handler.postDelayed(pollForMonitor, FIRST_POLL_DELAY_MS)
+        if (_enabled.value) waitForMonitor(FIRST_POLL_DELAY_MS) else setState(DisplayLinkState.Stopped)
+    }
+
+    private fun waitForMonitor(delayMs: Long) {
+        setState(DisplayLinkState.WaitingForMonitor)
+        handler.removeCallbacks(pollForMonitor)
+        handler.postDelayed(pollForMonitor, delayMs)
     }
 
     private fun initialiseSdk(): Boolean {
@@ -164,13 +213,13 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
     }
 
     private fun findMonitor() {
-        if (attached == null || showing != null) return
+        if (attached == null || showing != null || !_enabled.value) return
         val modes = DisplayLinkNative.nativeFindDisplay()?.let(DisplayModes::parse)
         if (modes == null) {
             handler.postDelayed(pollForMonitor, POLL_INTERVAL_MS)
             return
         }
-        val mode = modes.choose()
+        val mode = modes.choose(requestedMode)
         val size = DisplayLinkNative.nativePowerOn(mode.width, mode.height, mode.refreshHz)
         if (size == null || size.size != 2) {
             handler.postDelayed(pollForMonitor, POLL_INTERVAL_MS)
@@ -179,18 +228,15 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
         val active = mode.copy(width = size[0], height = size[1])
         consecutiveShowFailures.set(0)
         showing = active
-        setState(DisplayLinkState.Active(active))
+        setState(DisplayLinkState.Active(active, modes))
         _activeSize.value = FrameSize(active.width, active.height)
     }
 
     private fun onMonitorLost() {
         DisplayLinkNative.nativeReleaseDisplay()
         _activeSize.value = null
-        if (attached != null) {
-            setState(DisplayLinkState.WaitingForMonitor)
-            handler.removeCallbacks(pollForMonitor)
-            handler.postDelayed(pollForMonitor, POLL_INTERVAL_MS)
-        }
+        // Stopping by the user also makes in-flight frames fail; that is not a lost monitor.
+        if (attached != null && _enabled.value) waitForMonitor(POLL_INTERVAL_MS)
     }
 
     private fun onDetached(deviceName: String) {

@@ -64,9 +64,13 @@ and the bundled libusb is LGPL-2.1.
    own buttons are never captured.
 5. Give the keyboard and mouse back with **Ctrl+Alt+Esc**, the **Release** button in the
    notification, or the switch.
-6. Plug in the DisplayLink adapter with a monitor attached, and allow LinkDesk to use it
+6. Use **−** and **+** next to **Text size** to fit more or fewer lines; it applies to the
+   open session immediately and is remembered.
+7. Plug in the DisplayLink adapter with a monitor attached, and allow LinkDesk to use it
    (from Android's prompt or **Allow USB access**). The terminal switches to the monitor's
-   resolution; modes above 2560×1440 are stepped down to keep rendering smooth.
+   resolution; modes above 2560×1440 are stepped down to keep rendering smooth. Pick any
+   mode the monitor supports under **Resolution**; the choice is remembered. Turn off
+   **Send the terminal to the monitor** to stop output without unplugging the adapter.
 
 ## How it works
 

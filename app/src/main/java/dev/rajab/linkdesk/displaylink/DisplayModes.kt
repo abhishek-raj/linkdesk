@@ -1,17 +1,22 @@
 package dev.rajab.linkdesk.displaylink
 
-data class DisplayMode(val width: Int, val height: Int, val refreshHz: Int) {
-    val pixels: Long get() = width.toLong() * height
-}
+import dev.rajab.linkdesk.display.DisplayMode
 
 data class DisplayModes(val preferred: DisplayMode, val supported: List<DisplayMode>) {
 
+    /** Every distinct mode, largest and fastest first, for the user to pick from. */
+    val all: List<DisplayMode>
+        get() = (supported + preferred).distinct()
+            .sortedWith(compareByDescending<DisplayMode> { it.pixels }.thenByDescending { it.refreshHz })
+
     /**
-     * The monitor's preferred mode if it is at most [maxPixels], otherwise the largest supported
-     * mode within that budget (higher refresh rate on ties). Rendering and sending frames is
-     * done by the phone's CPU, so 4K output would be slow and make terminal text tiny.
+     * [requested] if the monitor supports it. Otherwise the monitor's preferred mode if it is at
+     * most [maxPixels], or else the largest supported mode within that budget (higher refresh
+     * rate on ties). Rendering and sending frames is done by the phone's CPU, so automatic 4K
+     * output would be slow and make terminal text tiny.
      */
-    fun choose(maxPixels: Long = DEFAULT_MAX_PIXELS): DisplayMode {
+    fun choose(requested: DisplayMode? = null, maxPixels: Long = DEFAULT_MAX_PIXELS): DisplayMode {
+        if (requested != null && requested in all) return requested
         if (preferred.pixels <= maxPixels) return preferred
         return supported
             .filter { it.pixels <= maxPixels && it.refreshHz >= MIN_REFRESH_HZ }

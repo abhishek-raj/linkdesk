@@ -3,6 +3,7 @@ package dev.rajab.linkdesk.ui
 import android.content.ClipData
 import android.view.SurfaceView
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +18,8 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -27,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -42,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rajab.linkdesk.R
+import dev.rajab.linkdesk.display.DisplayMode
 import dev.rajab.linkdesk.display.SurfacePreviewSink
 import dev.rajab.linkdesk.displaylink.DisplayLinkState
 import dev.rajab.linkdesk.input.CaptureHotkey
@@ -63,6 +68,7 @@ fun MainScreen(
     val publicKey by viewModel.publicKey.collectAsStateWithLifecycle()
     val displayLink by viewModel.displayLinkState.collectAsStateWithLifecycle()
     val displaySize by viewModel.displaySize.collectAsStateWithLifecycle()
+    val displayLinkEnabled by viewModel.displayLinkEnabled.collectAsStateWithLifecycle()
 
     Scaffold { padding ->
         Column(
@@ -75,6 +81,11 @@ fun MainScreen(
         ) {
             Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
             SessionStatus(session)
+            TextSizeControl(
+                textSizePx = settings.textSizePx,
+                session = session,
+                onChange = viewModel::changeTextSize,
+            )
             ConnectionForm(
                 saved = settings,
                 session = session,
@@ -92,6 +103,10 @@ fun MainScreen(
             )
             DisplayLinkSection(
                 state = displayLink,
+                enabled = displayLinkEnabled,
+                requestedMode = settings.monitorMode,
+                onEnabledChange = viewModel::setDisplayLinkEnabled,
+                onModeChange = viewModel::setMonitorMode,
                 onRequestPermission = viewModel::requestDisplayLinkPermission,
                 onRescan = viewModel::rescanDisplayLink,
             )
@@ -126,6 +141,31 @@ private fun SessionStatus(session: SessionState) {
 }
 
 @Composable
+private fun TextSizeControl(textSizePx: Int, session: SessionState, onChange: (Int) -> Unit) = Column {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.text_size_label), modifier = Modifier.weight(1f))
+        OutlinedButton(
+            onClick = { onChange(-1) },
+            enabled = textSizePx > ConnectionSettings.TEXT_SIZE_RANGE.first,
+        ) { Text("−") }
+        Text(
+            stringResource(R.string.text_size_value, textSizePx),
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
+        OutlinedButton(
+            onClick = { onChange(1) },
+            enabled = textSizePx < ConnectionSettings.TEXT_SIZE_RANGE.last,
+        ) { Text("+") }
+    }
+    if (session is SessionState.Connected && session.columns > 0) {
+        Text(
+            stringResource(R.string.text_size_grid, session.columns, session.rows),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+@Composable
 private fun ConnectionForm(
     saved: ConnectionSettings,
     session: SessionState,
@@ -136,7 +176,6 @@ private fun ConnectionForm(
     var host by rememberSaveable { mutableStateOf(saved.host) }
     var port by rememberSaveable { mutableStateOf(saved.port.toString()) }
     var username by rememberSaveable { mutableStateOf(saved.username) }
-    var textSize by rememberSaveable { mutableStateOf(saved.textSizePx.toString()) }
     var width by rememberSaveable { mutableStateOf(saved.outputWidthPx.toString()) }
     var height by rememberSaveable { mutableStateOf(saved.outputHeightPx.toString()) }
     var formError by rememberSaveable { mutableStateOf<String?>(null) }
@@ -151,7 +190,6 @@ private fun ConnectionForm(
         }
         FormField(stringResource(R.string.field_username), username, { username = it }, idle, Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FormField(stringResource(R.string.field_text_size), textSize, { textSize = it }, idle, Modifier.weight(1f), numeric)
             FormField(stringResource(R.string.field_width), width, { width = it }, idle, Modifier.weight(1f), numeric)
             FormField(stringResource(R.string.field_height), height, { height = it }, idle, Modifier.weight(1f), numeric)
         }
@@ -159,7 +197,7 @@ private fun ConnectionForm(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (idle) {
                 Button(onClick = {
-                    ConnectionSettings.parse(host, port, username, textSize, width, height)
+                    ConnectionSettings.parse(saved, host, port, username, width, height)
                         .onSuccess { formError = null; onConnect(it) }
                         .onFailure { formError = it.message }
                 }) { Text(stringResource(R.string.action_connect)) }
@@ -249,16 +287,28 @@ private fun CaptureSection(
 @Composable
 private fun DisplayLinkSection(
     state: DisplayLinkState,
+    enabled: Boolean,
+    requestedMode: DisplayMode?,
+    onEnabledChange: (Boolean) -> Unit,
+    onModeChange: (DisplayMode?) -> Unit,
     onRequestPermission: () -> Unit,
     onRescan: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.displaylink_title), style = MaterialTheme.typography.titleMedium)
+        if (state != DisplayLinkState.NotInBuild) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.displaylink_switch), modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                Switch(checked = enabled, onCheckedChange = onEnabledChange)
+            }
+        }
         val description = when (state) {
             DisplayLinkState.NotInBuild -> stringResource(R.string.displaylink_not_in_build)
             DisplayLinkState.NoAdapter -> stringResource(R.string.displaylink_no_adapter)
             DisplayLinkState.PermissionNeeded -> stringResource(R.string.displaylink_permission_needed)
             DisplayLinkState.WaitingForMonitor -> stringResource(R.string.displaylink_waiting_for_monitor)
+            DisplayLinkState.Stopped -> stringResource(R.string.displaylink_stopped)
             is DisplayLinkState.Active -> stringResource(
                 R.string.displaylink_active,
                 state.mode.width,
@@ -272,6 +322,9 @@ private fun DisplayLinkSection(
             style = MaterialTheme.typography.bodySmall,
             color = if (state is DisplayLinkState.Failed) MaterialTheme.colorScheme.error else Color.Unspecified,
         )
+        if (state is DisplayLinkState.Active) {
+            MonitorModePicker(state.modes.all, requestedMode, state.mode, onModeChange)
+        }
         when (state) {
             DisplayLinkState.PermissionNeeded -> OutlinedButton(onClick = onRequestPermission) {
                 Text(stringResource(R.string.action_allow_usb))
@@ -283,6 +336,47 @@ private fun DisplayLinkSection(
         }
     }
 }
+
+@Composable
+private fun MonitorModePicker(
+    modes: List<DisplayMode>,
+    requested: DisplayMode?,
+    current: DisplayMode,
+    onSelect: (DisplayMode?) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    // A saved mode the monitor does not support behaves like automatic.
+    val selected = requested?.takeIf { it in modes }
+    val auto = stringResource(R.string.monitor_mode_auto, describe(current))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.monitor_mode_label), modifier = Modifier.weight(1f))
+        Box {
+            OutlinedButton(onClick = { expanded = true }) {
+                Text(if (selected == null) auto else describe(selected))
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.monitor_mode_auto_item)) },
+                    onClick = {
+                        expanded = false
+                        onSelect(null)
+                    },
+                )
+                for (mode in modes) {
+                    DropdownMenuItem(
+                        text = { Text(describe(mode)) },
+                        onClick = {
+                            expanded = false
+                            onSelect(mode)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun describe(mode: DisplayMode): String = "${mode.width} × ${mode.height} · ${mode.refreshHz} Hz"
 
 @Composable
 private fun FramePreview(sink: SurfacePreviewSink, widthPx: Int, heightPx: Int) {
