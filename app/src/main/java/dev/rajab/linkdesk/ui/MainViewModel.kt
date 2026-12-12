@@ -98,6 +98,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 "outputs=${container.frameSinks.timingSummary()}\n" +
                 "source=${contentSource.value} ${container.browser.debugSummary()}\n" +
                 "displaylink=${displayLinkState.value}\n" +
+                "displaylink frames: ${container.displayLink.frameSummary()}\n" +
                 "processes=${container.processSummary()}\n" +
                 "input log:\n${container.inputLog.dump()}",
         )

@@ -74,7 +74,8 @@ class AppContainer(context: Context) {
     val inputLog = EventLog()
 
     init {
-        previewSink.onSurfaceReady = ::redrawActiveSource
+        previewSink.onFrameWanted = ::redrawActiveSource
+        displayLink.onFrameWanted = ::redrawActiveSource
         appScope.launch {
             displayLink.activeSize.collect { size ->
                 sessionManager.setDisplaySize(size)
@@ -118,7 +119,7 @@ class AppContainer(context: Context) {
     private fun redrawActiveSource() {
         when (sourceSwitch.active.value) {
             ContentSource.TERMINAL -> sessionManager.requestRedraw()
-            // GeckoView must be called on the main thread; this may run on a surface callback thread.
+            // GeckoView must be called on the main thread; this may run on a surface or output thread.
             ContentSource.BROWSER -> appScope.launch { browser.requestRedraw() }
         }
     }

@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.SurfaceHolder
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +20,8 @@ data class PreviewStats(
     val shown: Long = 0,
     val droppedNoSurface: Long = 0,
     val droppedLockFailed: Long = 0,
+    /** Skipped to keep the preview at most [SurfacePreviewSink.MAX_FPS] frames per second. */
+    val skipped: Long = 0,
     /** Whether the last sampled frame had more than one colour, i.e. any visible content. */
     val lastFrameHasContent: Boolean? = null,
 )
@@ -25,6 +29,10 @@ data class PreviewStats(
 /**
  * Shows frames, scaled to fit, on whichever preview surface is currently attached.
  * Frames arriving while no surface is attached are dropped.
+ *
+ * Scaling a frame costs several milliseconds on the thread that also feeds the monitor, so the
+ * preview shows at most [MAX_FPS] frames per second. After skipping frames it asks for the
+ * current one again, so it never stays behind what the monitor shows.
  */
 class SurfacePreviewSink : FrameSink, SurfaceHolder.Callback {
     private val lock = Any()
@@ -36,13 +44,35 @@ class SurfacePreviewSink : FrameSink, SurfaceHolder.Callback {
     val stats: StateFlow<PreviewStats> = _stats.asStateFlow()
     private var lastContentCheckAt = 0L
 
-    /** Invoked when a surface becomes ready, so the owner can push a fresh frame. */
+    /**
+     * Invoked when the preview needs the current frame again: a surface became ready, or frames
+     * were skipped. Called on the main thread.
+     */
     @Volatile
-    var onSurfaceReady: (() -> Unit)? = null
+    var onFrameWanted: (() -> Unit)? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var lastDrawAt = 0L
+    private var catchUpScheduled = false
+    private val catchUp = Runnable {
+        synchronized(lock) { catchUpScheduled = false }
+        onFrameWanted?.invoke()
+    }
 
     // The preview is scaled down, so it always redraws the whole frame.
     override fun onFrame(frame: Bitmap, changed: List<Rect>?) = synchronized(lock) {
         var stats = _stats.value.copy(received = _stats.value.received + 1)
+        val now = SystemClock.uptimeMillis()
+        val nextDrawAt = lastDrawAt + MIN_FRAME_INTERVAL_MS
+        if (holder != null && now < nextDrawAt) {
+            if (!catchUpScheduled) {
+                catchUpScheduled = true
+                mainHandler.postAtTime(catchUp, nextDrawAt)
+            }
+            _stats.value = stats.copy(skipped = stats.skipped + 1)
+            return@synchronized
+        }
+        lastDrawAt = now
         sampleContent(frame)?.let { stats = stats.copy(lastFrameHasContent = it) }
         _stats.value = draw(frame, stats)
     }
@@ -51,7 +81,7 @@ class SurfacePreviewSink : FrameSink, SurfaceHolder.Callback {
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         synchronized(lock) { this.holder = holder }
-        onSurfaceReady?.invoke()
+        onFrameWanted?.invoke()
     }
 
     // Holding the lock here guarantees no frame is mid-draw when the surface goes away.
@@ -96,8 +126,10 @@ class SurfacePreviewSink : FrameSink, SurfaceHolder.Callback {
         destination.set(left, top, left + width, top + height)
     }
 
-    private companion object {
-        const val CONTENT_CHECK_INTERVAL_MS = 500L
-        const val CONTENT_SAMPLE_STEP = 2
+    companion object {
+        const val MAX_FPS = 20
+        private const val MIN_FRAME_INTERVAL_MS = 1000L / MAX_FPS
+        private const val CONTENT_CHECK_INTERVAL_MS = 500L
+        private const val CONTENT_SAMPLE_STEP = 2
     }
 }

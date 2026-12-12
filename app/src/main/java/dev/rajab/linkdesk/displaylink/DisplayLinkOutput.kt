@@ -159,6 +159,16 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
         }
     }
 
+    /**
+     * Invoked, on this output's thread, when a frame could not be sent and the display is usable
+     * again, so the owner can send the current frame once more: sources only send changes.
+     */
+    @Volatile
+    var onFrameWanted: (() -> Unit)? = null
+
+    // A frame was not sent; ask for it again once the display recovers.
+    private val frameLost = AtomicBoolean(false)
+
     override fun onFrame(frame: Bitmap, changed: List<Rect>?) {
         val mode = showing ?: return
         // Frames of the previous size can still arrive while the terminal is being resized.
@@ -166,19 +176,56 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
             needsFullFrame.set(true)
             return
         }
-        val sendWhole = needsFullFrame.getAndSet(false) || changed == null || changed.size > MAX_CHANGED_REGIONS
-        val regions = if (sendWhole) null else toQuads(changed)
-        val status = DisplayLinkStatus.of(DisplayLinkNative.nativeShow(frame, regions, SHOW_TIMEOUT_MS))
+        val status = DisplayLinkStatus.of(
+            DisplayLinkNative.nativeShow(frame, changed?.let(::toQuads), needsFullFrame.getAndSet(false), SHOW_TIMEOUT_MS),
+        )
         if (status == DisplayLinkStatus.SUCCESS) {
             consecutiveShowFailures.set(0)
+            handler.removeCallbacks(settle)
+            handler.postDelayed(settle, SETTLE_DELAY_MS)
             return
         }
+        frameLost.set(true)
+        handler.removeCallbacks(settle)
+        handler.postDelayed(settle, SETTLE_DELAY_MS)
+        onShowFailed(status)
+    }
+
+    private val settle: Runnable = Runnable { settle() }
+
+    // Frames are not waited for when sent, so once they stop, check that the last one arrived.
+    private fun settle() {
+        if (showing == null) return
+        val status = DisplayLinkStatus.of(DisplayLinkNative.nativeSettle(SHOW_TIMEOUT_MS))
+        if (status == DisplayLinkStatus.SUCCESS) {
+            if (frameLost.getAndSet(false)) onFrameWanted?.invoke()
+            return
+        }
+        // Still not shown: try again, until repeated failures count the monitor as lost.
+        if (status == DisplayLinkStatus.BUSY || status == DisplayLinkStatus.TIMEOUT) {
+            handler.postDelayed(settle, SETTLE_DELAY_MS)
+        }
+        onShowFailed(status)
+    }
+
+    private fun onShowFailed(status: DisplayLinkStatus) {
         needsFullFrame.set(true)
         if (status.displayLost || consecutiveShowFailures.incrementAndGet() >= MAX_SHOW_FAILURES) {
             Log.w(TAG, "Display lost ($status)")
             showing = null
             handler.post(::onMonitorLost)
         }
+    }
+
+    /** How much of each frame was sent: unchanged frames are skipped, others sent in parts or whole. */
+    fun frameSummary(): String {
+        if (!DisplayLinkNative.available) return "not in build"
+        val stats = DisplayLinkNative.nativeFrameStats() ?: return "no stats"
+        val (submitted, unchanged, whole, partial) = stats
+        val pixels = stats[4]
+        val averagePixels = if (submitted > 0) pixels / submitted else 0
+        return "sent=$submitted (whole=$whole partial=$partial) unchanged=$unchanged " +
+            "avgPixels=$averagePixels dropped=${stats[5]}"
     }
 
     private fun scan() {
@@ -289,10 +336,9 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
         const val TAG = "DisplayLinkOutput"
         const val DISPLAYLINK_VENDOR_ID = 0x17E9
         const val SHOW_TIMEOUT_MS = 1_000
+        const val SETTLE_DELAY_MS = 100L
         const val MAX_SHOW_FAILURES = 3
 
-        // DLSDK_MAX_DIRTY_RECTS; more regions than this are sent as a whole frame.
-        const val MAX_CHANGED_REGIONS = 128
         const val FIRST_POLL_DELAY_MS = 300L
         const val POLL_INTERVAL_MS = 1_000L
     }

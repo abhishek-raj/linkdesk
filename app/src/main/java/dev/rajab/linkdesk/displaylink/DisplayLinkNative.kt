@@ -25,11 +25,24 @@ internal object DisplayLinkNative {
     external fun nativeReleaseDisplay()
 
     /**
-     * Shows an ARGB_8888 bitmap of exactly the display's size and waits until it is on screen.
-     * [changed] lists (x, y, width, height) quads of regions changed since the last shown frame;
-     * null updates everything.
+     * Shows an ARGB_8888 bitmap of exactly the display's size. Only what differs from the previous
+     * frame is sent, and the call returns without waiting for the monitor; the next call waits
+     * up to [timeoutMs] for this one first. [changed], if not null, lists (x, y, width, height)
+     * quads covering every change, which limits the comparison to them. [forceWhole] sends
+     * everything.
+     *
+     * Returns the status of submitting this frame, or of the previous frame if that failed.
      */
-    external fun nativeShow(frame: Bitmap, changed: IntArray?, timeoutMs: Int): Int
+    external fun nativeShow(frame: Bitmap, changed: IntArray?, forceWhole: Boolean, timeoutMs: Int): Int
+
+    /**
+     * Waits for the last submitted frame and resends everything if the adapter dropped it.
+     * Call when frames stop arriving.
+     */
+    external fun nativeSettle(timeoutMs: Int): Int
+
+    /** {submitted, unchanged, whole, partial, changed pixels, dropped by the adapter}. */
+    external fun nativeFrameStats(): LongArray?
 
     external fun nativeTeardown()
 }

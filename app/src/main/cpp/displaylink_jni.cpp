@@ -2,14 +2,22 @@
 //
 // All SDK calls are serialised by one mutex. The active display handle is cleared before its USB
 // device is detached, so a frame is never shown on an invalidated handle.
+//
+// Frames are sent from a private copy of the last frame (the shadow). Each new frame is compared
+// with it tile by tile; only changed tiles are copied in and sent. Because the SDK reads from
+// the shadow, a frame is not waited for when it is submitted, but just before the next one
+// changes the shadow, so the adapter transmits while the app prepares the next frame.
 
 #include <android/bitmap.h>
 #include <android/log.h>
 #include <cstdlib>
+#include <cstring>
 #include <dlsdk/dlsdk.h>
 #include <jni.h>
 #include <mutex>
 #include <vector>
+
+#include "tile_diff.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "LinkDeskDisplayLink", __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "LinkDeskDisplayLink", __VA_ARGS__)
@@ -22,6 +30,74 @@ bool g_initialised = false;
 dlsdk_display_handle g_display = nullptr;
 bool g_poweredOn = false;
 dlsdk_rect g_size{0, 0};
+
+struct Shadow {
+  uint8_t* pixels = nullptr;
+  size_t stride = 0;
+  uint32_t width = 0;
+  uint32_t height = 0;
+  // False until it holds a frame that the display also shows.
+  bool valid = false;
+};
+Shadow g_shadow;
+linkdesk::TileDiff g_tiles;
+std::vector<linkdesk::Region> g_regions;
+// A shown frame has not been waited for yet.
+bool g_showPending = false;
+// The adapter dropped the last frame, so the next one must be sent whole.
+bool g_resendWhole = false;
+
+// Counters for diagnostics.
+struct FrameStats {
+  int64_t submitted = 0;
+  int64_t unchanged = 0;
+  int64_t whole = 0;
+  int64_t partial = 0;
+  int64_t changedPixels = 0;
+  int64_t dropped = 0;
+} g_stats;
+
+constexpr size_t kShadowAlignment = 64;
+
+void freeShadow()
+{
+  std::free(g_shadow.pixels);
+  g_shadow = Shadow{};
+}
+
+bool ensureShadow(uint32_t width, uint32_t height)
+{
+  if (g_shadow.pixels != nullptr && g_shadow.width == width && g_shadow.height == height) return true;
+  freeShadow();
+  // 64-byte aligned rows, as the SDK prefers.
+  const size_t stride = (width * linkdesk::TileDiff::kBytesPerPixel + kShadowAlignment - 1) /
+                        kShadowAlignment * kShadowAlignment;
+  void* pixels = std::aligned_alloc(kShadowAlignment, stride * height);
+  if (pixels == nullptr) return false;
+  g_shadow.pixels = static_cast<uint8_t*>(pixels);
+  g_shadow.stride = stride;
+  g_shadow.width = width;
+  g_shadow.height = height;
+  g_tiles.reset(width, height);
+  return true;
+}
+
+// Waits for the previously shown frame. A dropped frame is not an error: the next one is sent
+// whole from the shadow, which already holds everything it contained. After a timeout the SDK
+// may still be reading the shadow, so the frame stays pending and the shadow must not change.
+dlsdk_status finishPendingShowLocked(uint32_t timeoutMs)
+{
+  if (!g_showPending) return DLSDK_SUCCESS;
+  const dlsdk_status status = dlsdk_display_wait_on_show_for(g_display, timeoutMs);
+  if (status == DLSDK_TIMEOUT) return status;
+  g_showPending = false;
+  if (status == DLSDK_BUSY) {
+    ++g_stats.dropped;
+    g_resendWhole = true;
+    return DLSDK_SUCCESS;
+  }
+  return status;
+}
 
 // Calls an SDK "fill this array, or tell me how big it must be" function until it fits.
 template <typename Handle, typename Fn>
@@ -57,7 +133,14 @@ dlsdk_display_handle firstDisplay()
 
 void releaseDisplayLocked()
 {
-  if (g_display != nullptr && g_poweredOn) dlsdk_display_power_off(g_display);
+  if (g_display != nullptr && g_poweredOn) {
+    // The SDK may still be reading the shadow; powering off ends that before it is freed.
+    if (g_showPending) dlsdk_display_wait_on_show_for(g_display, 1000);
+    dlsdk_display_power_off(g_display);
+  }
+  g_showPending = false;
+  g_resendWhole = false;
+  freeShadow();
   g_display = nullptr;
   g_poweredOn = false;
   g_size = {0, 0};
@@ -173,8 +256,14 @@ Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativePowerOn(JNIEnv* env,
 {
   std::lock_guard<std::mutex> lock(g_mutex);
   if (!g_initialised || g_display == nullptr) return nullptr;
-  if (g_poweredOn) dlsdk_display_power_off(g_display);
+  if (g_poweredOn) {
+    if (g_showPending) dlsdk_display_wait_on_show_for(g_display, 1000);
+    dlsdk_display_power_off(g_display);
+  }
   g_poweredOn = false;
+  g_showPending = false;
+  // The new mode starts blank: its first frame is sent whole.
+  g_shadow.valid = false;
 
   dlsdk_display_mode mode{};
   mode.resolution.width = static_cast<unsigned int>(width);
@@ -202,26 +291,28 @@ Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeReleaseDisplay(JNIEn
   releaseDisplayLocked();
 }
 
-// Sends one RGBA_8888 bitmap, which must match the display size, and waits until it is shown.
-// `changed` holds (x, y, width, height) quads of regions changed since the last shown frame, or is
-// null to update the whole display.
+// Sends one RGBA_8888 bitmap, which must match the display size. Only the parts that differ from
+// the previous frame are sent; `forceWhole` sends everything. `changed`, if not null, holds
+// (x, y, width, height) quads that cover every change, which limits the comparison to them.
+// Returns the status of submitting this frame, or of the previous frame if that failed.
 JNIEXPORT jint JNICALL
 Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeShow(JNIEnv* env, jobject, jobject bitmap,
-                                                                  jintArray changed, jint timeoutMs)
+                                                                  jintArray changed, jboolean forceWhole,
+                                                                  jint timeoutMs)
 {
-  std::vector<dlsdk_dirty_rect> regions;
+  std::vector<linkdesk::Region> areas;
   if (changed != nullptr) {
     const jsize length = env->GetArrayLength(changed);
-    if (length % 4 != 0 || length / 4 > DLSDK_MAX_DIRTY_RECTS) return DLSDK_INVALID_ARGS;
+    if (length % 4 != 0) return DLSDK_INVALID_ARGS;
     std::vector<jint> values(static_cast<size_t>(length));
     env->GetIntArrayRegion(changed, 0, length, values.data());
     for (size_t i = 0; i < values.size(); i += 4) {
       if (values[i] < 0 || values[i + 1] < 0 || values[i + 2] <= 0 || values[i + 3] <= 0) continue;
-      regions.push_back({static_cast<unsigned int>(values[i]), static_cast<unsigned int>(values[i + 1]),
-                         static_cast<unsigned int>(values[i + 2]), static_cast<unsigned int>(values[i + 3])});
+      areas.push_back({static_cast<uint32_t>(values[i]), static_cast<uint32_t>(values[i + 1]),
+                       static_cast<uint32_t>(values[i + 2]), static_cast<uint32_t>(values[i + 3])});
     }
     // Nothing valid changed; there is nothing to show.
-    if (regions.empty()) return DLSDK_SUCCESS;
+    if (areas.empty() && !forceWhole) return DLSDK_SUCCESS;
   }
 
   AndroidBitmapInfo info;
@@ -234,29 +325,118 @@ Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeShow(JNIEnv* env, jo
   if (!g_initialised || g_display == nullptr || !g_poweredOn) return DLSDK_UNSUCCESSFUL_NO_MONITOR;
   if (info.width != g_size.width || info.height != g_size.height) return DLSDK_INVALID_ARGS;
 
+  dlsdk_status status = finishPendingShowLocked(static_cast<uint32_t>(timeoutMs));
+  if (status != DLSDK_SUCCESS) {
+    // After a timeout the shadow still matches the frame in flight, so it stays valid.
+    if (status != DLSDK_TIMEOUT) g_shadow.valid = false;
+    return status;
+  }
+  if (!ensureShadow(info.width, info.height)) return DLSDK_UNSUCCESSFUL;
+
   void* pixels = nullptr;
   if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS) {
     return DLSDK_INVALID_ARGS;
   }
-  dlsdk_status status = DLSDK_UNSUCCESSFUL;
-  // BUSY means the adapter dropped the frame under load; one resubmission retries it with
-  // stronger compression.
-  for (int attempt = 0; attempt < 2; ++attempt) {
-    dlsdk_frame frame;
-    // Android's RGBA_8888 is laid out in memory as R, G, B, A, which is DisplayLink's XBGR.
-    DLSDK_FRAME_INIT(&frame, DLSDK_PIXEL_FORMAT_XBGR, pixels, info.stride * info.height);
-    frame.stride = info.stride;
-    if (!regions.empty()) {
-      frame.dirtyRects = regions.data();
-      frame.dirtyRectCount = static_cast<uint32_t>(regions.size());
+  const auto* frame = static_cast<const uint8_t*>(pixels);
+  bool whole = forceWhole || !g_shadow.valid || g_resendWhole;
+  if (whole) {
+    const size_t rowBytes = info.width * linkdesk::TileDiff::kBytesPerPixel;
+    for (uint32_t y = 0; y < info.height; ++y) {
+      std::memcpy(g_shadow.pixels + y * g_shadow.stride, frame + y * info.stride, rowBytes);
     }
-    status = dlsdk_display_show(g_display, &frame);
-    if (status != DLSDK_SUCCESS) break;
-    status = dlsdk_display_wait_on_show_for(g_display, static_cast<uint32_t>(timeoutMs));
-    if (status != DLSDK_BUSY) break;
+  } else {
+    if (areas.empty()) areas.push_back({0, 0, info.width, info.height});
+    for (const linkdesk::Region& area : areas) {
+      g_tiles.compare(frame, info.stride, g_shadow.pixels, g_shadow.stride, area);
+    }
+    whole = !g_tiles.takeRegions(DLSDK_MAX_DIRTY_RECTS, g_regions);
   }
   AndroidBitmap_unlockPixels(env, bitmap);
+
+  if (!whole && g_regions.empty()) {
+    ++g_stats.unchanged;
+    return DLSDK_SUCCESS;
+  }
+
+  std::vector<dlsdk_dirty_rect> dirty;
+  if (!whole) {
+    dirty.reserve(g_regions.size());
+    for (const linkdesk::Region& region : g_regions) {
+      dirty.push_back({region.x, region.y, region.width, region.height});
+      g_stats.changedPixels += static_cast<int64_t>(region.width) * region.height;
+    }
+  } else {
+    g_stats.changedPixels += static_cast<int64_t>(info.width) * info.height;
+  }
+
+  dlsdk_frame shown;
+  // Android's RGBA_8888 is laid out in memory as R, G, B, A, which is DisplayLink's XBGR.
+  DLSDK_FRAME_INIT(&shown, DLSDK_PIXEL_FORMAT_XBGR, g_shadow.pixels,
+                   static_cast<uint32_t>(g_shadow.stride * g_shadow.height));
+  shown.stride = static_cast<uint32_t>(g_shadow.stride);
+  if (!dirty.empty()) {
+    shown.dirtyRects = dirty.data();
+    shown.dirtyRectCount = static_cast<uint32_t>(dirty.size());
+  }
+  status = dlsdk_display_show(g_display, &shown);
+  ++g_stats.submitted;
+  if (status == DLSDK_SUCCESS) {
+    g_showPending = true;
+    g_shadow.valid = true;
+    g_resendWhole = false;
+    ++(whole ? g_stats.whole : g_stats.partial);
+  } else {
+    // The display no longer matches the shadow.
+    g_shadow.valid = false;
+  }
   return status;
+}
+
+// Waits for the last submitted frame and, if the adapter dropped it, sends the whole shadow
+// again and waits for that too, a few times at most. Called when frames stop arriving, so a
+// dropped last frame does not stay missing.
+JNIEXPORT jint JNICALL
+Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeSettle(JNIEnv*, jobject, jint timeoutMs)
+{
+  constexpr int kMaxResends = 3;
+  std::lock_guard<std::mutex> lock(g_mutex);
+  if (!g_initialised || g_display == nullptr || !g_poweredOn) return DLSDK_UNSUCCESSFUL_NO_MONITOR;
+  for (int resend = 0;; ++resend) {
+    dlsdk_status status = finishPendingShowLocked(static_cast<uint32_t>(timeoutMs));
+    if (status != DLSDK_SUCCESS) {
+      if (status != DLSDK_TIMEOUT) g_shadow.valid = false;
+      return status;
+    }
+    if (!g_resendWhole || !g_shadow.valid) return DLSDK_SUCCESS;
+    // Still dropped after several tries; the next frame or settle sends it whole again.
+    if (resend == kMaxResends) return DLSDK_BUSY;
+    dlsdk_frame shown;
+    DLSDK_FRAME_INIT(&shown, DLSDK_PIXEL_FORMAT_XBGR, g_shadow.pixels,
+                     static_cast<uint32_t>(g_shadow.stride * g_shadow.height));
+    shown.stride = static_cast<uint32_t>(g_shadow.stride);
+    status = dlsdk_display_show(g_display, &shown);
+    ++g_stats.submitted;
+    if (status != DLSDK_SUCCESS) {
+      g_shadow.valid = false;
+      return status;
+    }
+    g_showPending = true;
+    g_resendWhole = false;
+    ++g_stats.whole;
+    g_stats.changedPixels += static_cast<int64_t>(g_shadow.width) * g_shadow.height;
+  }
+}
+
+// {submitted, unchanged, whole, partial, changed pixels, dropped by the adapter}
+JNIEXPORT jlongArray JNICALL
+Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeFrameStats(JNIEnv* env, jobject)
+{
+  std::lock_guard<std::mutex> lock(g_mutex);
+  const jlong values[] = {g_stats.submitted, g_stats.unchanged, g_stats.whole,
+                          g_stats.partial,   g_stats.changedPixels, g_stats.dropped};
+  jlongArray array = env->NewLongArray(6);
+  if (array != nullptr) env->SetLongArrayRegion(array, 0, 6, values);
+  return array;
 }
 
 JNIEXPORT void JNICALL

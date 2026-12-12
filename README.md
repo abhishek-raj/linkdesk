@@ -119,6 +119,13 @@ Design notes:
   re-rendered only when the terminal changes, and only the changed rows (found by
   comparing per-row signatures) and cursor spots are sent to the monitor.
   **Redraw the whole screen every frame** (under Troubleshooting) turns all of this off.
+- **Sending only what changed:** the DisplayLink output keeps a copy of the last frame it sent
+  and compares each new frame with it in 32×32 tiles (`tile_diff.h`), within the regions the
+  source reports as changed when it knows them. Only changed tiles are copied and sent, as at
+  most 128 rectangles; unchanged frames are skipped. This matters most for the browser, whose
+  virtual display gives no change information. The SDK sends from that copy, so the app does
+  not wait for the monitor after submitting a frame, only before changing the copy for the
+  next one. The phone preview shows at most 20 frames per second.
 - **DisplayLink:** adapters are opened through `UsbManager` and handed to the SDK, so no
   root is needed. Frames are Android `ARGB_8888` bitmaps sent as the SDK's `XBGR` format.
   Small libc interposers (adapted from the SDK's MIT-licensed Android sample) keep libusb
@@ -234,6 +241,7 @@ Planned, before the first public release:
 
 ```bash
 ./gradlew testDebugUnitTest          # JVM unit tests, no device needed
+./scripts/native-unit-test.sh        # native tile comparison, with the build machine's compiler
 ./scripts/ssh-integration-test.sh    # end-to-end SSH against a throwaway sshd
 ```
 
