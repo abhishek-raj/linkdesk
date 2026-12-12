@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<!--
+  LinkDesk's browser home page: where the controls are, and a search box. Plain HTML, CSS and
+  SVG, no script. The toolbar drawing mirrors BrowserWindow's toolbar and its Material icons.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>LinkDesk</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; background: #1b1b1f; color: #e8eaed;
+         display: flex; justify-content: center; }
+  main { width: min(960px, 92vw); padding: 7vh 0 48px; }
+  h1 { font-size: 30px; font-weight: 600; margin: 0 0 6px; }
+  .lead { margin: 0 0 28px; color: #bdc1c6; }
+  form { display: flex; gap: 10px; margin-bottom: 40px; }
+  input[type=search] { flex: 1; font: inherit; font-size: 17px; padding: 12px 18px; border-radius: 24px;
+                       border: 1px solid #5f6368; background: #303134; color: inherit; outline: none; }
+  input[type=search]:focus { border-color: #8ab4f8; }
+  button { font: inherit; padding: 0 22px; border-radius: 24px; border: none; background: #8ab4f8;
+           color: #202124; cursor: pointer; }
+  h2 { font-size: 18px; font-weight: 600; margin: 0 0 14px; }
+  svg { width: 100%; height: auto; display: block; margin-bottom: 36px; }
+  svg text { font-family: system-ui, sans-serif; }
+  .keys { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; margin: 0; }
+  dt { font-family: monospace; color: #8ab4f8; }
+  dd { margin: 0; color: #bdc1c6; }
+</style>
+</head>
+<body>
+<main>
+  <h1>LinkDesk browser</h1>
+  <p class="lead">A desktop browser for your monitor, driven by the phone's keyboard and mouse.</p>
+
+  <form action="https://duckduckgo.com/" method="get">
+    <input type="search" name="q" placeholder="Search the web" autofocus>
+    <button type="submit">Search</button>
+  </form>
+
+  <h2>The toolbar</h2>
+  <svg viewBox="0 0 960 190" role="img"
+       aria-label="The toolbar: back, forward and reload buttons, the address and search bar, and the page title">
+    <rect x="0" y="0" width="960" height="48" rx="8" fill="#202124"/>
+    <g fill="#ffffff">
+      <path transform="translate(16 12)" d="M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20v-2z"/>
+      <path transform="translate(56 12)" d="M12,4l-1.41,1.41L16.17,11H4v2h12.17l-5.58,5.59L12,20l8,-8z"/>
+      <path transform="translate(96 12)" d="M17.65,6.35C16.2,4.9 14.21,4 12,4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6h-2.08c-0.82,2.33 -3.04,4 -5.65,4 -3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,0.69 4.22,1.78L13,11h7V4l-2.35,2.35z"/>
+    </g>
+    <rect x="136" y="10" width="580" height="28" rx="4" fill="#303134"/>
+    <text x="148" y="29" font-size="13" fill="#9aa0a6">Search or enter address</text>
+    <text x="736" y="29" font-size="13" fill="#bdc1c6">Page title</text>
+    <rect x="0" y="45" width="320" height="3" fill="#8ab4f8"/>
+
+    <g stroke="#8ab4f8" stroke-width="1.5" fill="none">
+      <polyline points="28,40 28,104"/>
+      <polyline points="68,40 68,78 190,78 190,104"/>
+      <polyline points="108,40 108,64 352,64 352,104"/>
+      <polyline points="540,40 540,104"/>
+      <polyline points="770,40 770,104"/>
+    </g>
+    <g fill="#8ab4f8">
+      <circle cx="28" cy="40" r="3"/><circle cx="68" cy="40" r="3"/><circle cx="108" cy="40" r="3"/>
+      <circle cx="540" cy="40" r="3"/><circle cx="770" cy="40" r="3"/>
+    </g>
+    <g font-size="15" font-weight="600" fill="#e8eaed">
+      <text x="10" y="128">Back</text>
+      <text x="172" y="128">Forward</text>
+      <text x="334" y="128">Reload</text>
+      <text x="522" y="128">Address and search</text>
+      <text x="752" y="128">Page title</text>
+    </g>
+    <g font-size="13" fill="#bdc1c6">
+      <text x="10" y="150">Alt+← · mouse back</text>
+      <text x="172" y="150">Alt+→ · mouse forward</text>
+      <text x="334" y="150">F5 or Ctrl+R</text>
+      <text x="522" y="150">Ctrl+L, then type an address</text>
+      <text x="522" y="170">or words to search for</text>
+      <text x="752" y="150">The page you are on;</text>
+      <text x="752" y="170">a blue line shows loading</text>
+    </g>
+  </svg>
+
+  <h2>More shortcuts</h2>
+  <dl class="keys">
+    <dt>Ctrl+F</dt><dd>Find in the page; Enter or F3 for the next match, Shift for the previous one</dd>
+    <dt>F11</dt><dd>Hide or show the toolbar</dd>
+    <dt>Esc</dt><dd>Leave fullscreen video, close the find bar or a dialog</dd>
+    <dt>Alt+Home</dt><dd>Come back to this page</dd>
+    <dt>Ctrl+Alt+Esc</dt><dd>Give the keyboard and mouse back to the phone, and take them again</dd>
+  </dl>
+</main>
+</body>
+</html>

@@ -41,6 +41,9 @@ class BrowserController(private val context: Context, private val sink: FrameSin
         (_session.value ?: start()).load(uri)
     }
 
+    /** Shows the home page, starting the browser if needed. */
+    fun openHome() = (_session.value ?: start()).goHome()
+
     fun close() {
         stayInForeground.release()
         window?.dismiss()

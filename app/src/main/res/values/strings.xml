@@ -51,30 +51,36 @@
     <string name="key_loading">Loading…</string>
 
     <string name="capture_title">Keyboard and mouse</string>
-    <string name="capture_service_off">Turn on \"LinkDesk input capture\" in Accessibility settings so external keyboards and mice can control the terminal while you use other apps.</string>
-    <string name="capture_switch">Send external keyboard and mouse to the terminal</string>
+    <string name="capture_service_off">Turn on \"LinkDesk input capture\" in Accessibility settings so external keyboards and mice can control the terminal and browser while you use other apps.</string>
+    <string name="capture_switch">Send external keyboard and mouse to LinkDesk</string>
     <string name="capture_hint">Toggle with %1$s on the keyboard, or tap Release in the notification. The touchscreen always stays with the phone.</string>
 
     <string name="displaylink_title">External display (DisplayLink)</string>
     <string name="displaylink_not_in_build">Not included in this build. Run scripts/fetch-displaylink-sdk.sh and rebuild; see the README.</string>
     <string name="displaylink_no_adapter">No DisplayLink adapter connected.</string>
     <string name="displaylink_permission_needed">A DisplayLink adapter is connected. Allow LinkDesk to use it.</string>
-    <string name="displaylink_switch">Send the terminal to the monitor</string>
+    <string name="displaylink_switch">Send to the monitor</string>
     <string name="monitor_mode_label">Resolution</string>
     <string name="monitor_mode_auto">Auto (%1$s)</string>
     <string name="monitor_mode_auto_item">Auto (native, at most 2560 × 1440)</string>
     <string name="displaylink_stopped">Stopped. The adapter stays connected; switch on to resume.</string>
     <string name="displaylink_waiting_for_monitor">Adapter ready. Waiting for a monitor…</string>
     <string name="displaylink_adapter_busy">Another app, such as DisplayLink Presenter, is using the adapter, and only one app can drive it. Close that app (for Presenter: Settings › Apps › DisplayLink Presenter › Force stop). LinkDesk connects once the adapter is free while LinkDesk is open, or when you come back to it.</string>
-    <string name="displaylink_active">Showing the terminal at %1$d×%2$d, %3$d Hz.</string>
+    <string name="displaylink_active">Showing at %1$d×%2$d, %3$d Hz.</string>
     <string name="action_allow_usb">Allow USB access</string>
     <string name="action_rescan">Check again</string>
 
+    <string name="monitor_title">Monitor</string>
+    <string name="terminal_title">Terminal</string>
     <string name="source_title">On the monitor</string>
     <string name="source_terminal">Terminal</string>
     <string name="source_browser">Browser</string>
-    <string name="browser_title">Browser (prototype)</string>
-    <string name="browser_address">Address or search</string>
+    <string name="browser_title">Browser</string>
+    <string name="browser_not_open">Not running. Open it to browse on the monitor with the keyboard and mouse.</string>
+    <string name="browser_address">Open an address or search</string>
+    <string name="browser_address_hint">Search or enter address</string>
+    <string name="action_open_browser">Open browser</string>
+    <string name="action_home">Home</string>
     <string name="browser_loading">Loading %1$s…</string>
     <string name="browser_crashed">The page crashed. Reload or open another page.</string>
     <string name="action_go">Go</string>
@@ -86,7 +92,7 @@
     <string name="preview_stats">frames %1$d · shown %2$d · no surface %3$d · lock failed %4$d · content %5$s</string>
 
     <string name="input_capture_service_label">LinkDesk input capture</string>
-    <string name="input_capture_service_description">While capture is on, sends key presses and mouse movement from external keyboards and mice to your LinkDesk terminal session instead of the phone. The touchscreen and the phone\'s own buttons are never captured. Nothing is read from other apps\' screens.</string>
+    <string name="input_capture_service_description">While capture is on, sends key presses and mouse movement from external keyboards and mice to LinkDesk\'s terminal or browser instead of the phone. The touchscreen and the phone\'s own buttons are never captured. Nothing is read from other apps\' screens.</string>
 
     <string name="capture_channel_name">Input capture</string>
     <string name="capture_notification_title">Keyboard and mouse go to LinkDesk</string>

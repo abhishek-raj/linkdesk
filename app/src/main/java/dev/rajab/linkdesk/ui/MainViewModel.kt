@@ -72,7 +72,13 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setDisplayLinkEnabled(enabled: Boolean) = container.displayLink.setEnabled(enabled)
 
-    fun selectSource(source: ContentSource) = container.sourceSwitch.select(source)
+    /** Shows [source] on the monitor; choosing the browser opens it if it is not running. */
+    fun selectSource(source: ContentSource) {
+        if (source == ContentSource.BROWSER && container.browser.session.value == null) container.browser.openHome()
+        container.sourceSwitch.select(source)
+    }
+
+    fun browserHome() = container.browser.session.value?.goHome()
 
     /** Opens a URL, host or search in the browser and shows the browser on the monitor. */
     fun openInBrowser(text: String) {

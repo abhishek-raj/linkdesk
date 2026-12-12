@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -88,51 +89,63 @@ fun MainScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
-            SessionStatus(session)
-            TextSizeControl(
-                textSizePx = settings.textSizePx,
-                session = session,
-                onChange = viewModel::changeTextSize,
-            )
-            ConnectionForm(
-                saved = settings,
-                session = session,
-                onConnect = viewModel::connect,
-                onDisconnect = viewModel::disconnect,
-                onForgetHostKey = viewModel::forgetHostKey,
-            )
-            ClientKeySection(publicKey)
-            SourceSection(contentSource, browserOpen = browserSession != null, onSelect = viewModel::selectSource)
-            BrowserSection(
-                session = browserSession,
-                onOpen = viewModel::openInBrowser,
-                onBack = viewModel::browserBack,
-                onReload = viewModel::browserReload,
-                onClose = viewModel::closeBrowser,
-            )
-            CaptureSection(
-                serviceConnected = serviceConnected,
-                inputAvailable = inputAvailable,
-                captureActive = captureActive,
-                onCaptureChange = viewModel::setCaptureRequested,
-                onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-            )
-            DisplayLinkSection(
-                state = displayLink,
-                enabled = displayLinkEnabled,
-                requestedMode = settings.monitorMode,
-                onEnabledChange = viewModel::setDisplayLinkEnabled,
-                onModeChange = viewModel::setMonitorMode,
-                onRequestPermission = viewModel::requestDisplayLinkPermission,
-                onRescan = viewModel::rescanDisplayLink,
-            )
-            val frameSize = displaySize ?: settings.outputSize
-            FramePreview(previewSink, frameSize.width, frameSize.height)
-            TroubleshootingSection(
-                fullRedraw = settings.fullRedraw,
-                onFullRedrawChange = viewModel::setFullRedraw,
-                viewModel = viewModel,
-            )
+            SectionCard(stringResource(R.string.monitor_title)) {
+                SourceSection(contentSource, onSelect = viewModel::selectSource)
+                DisplayLinkSection(
+                    state = displayLink,
+                    enabled = displayLinkEnabled,
+                    requestedMode = settings.monitorMode,
+                    onEnabledChange = viewModel::setDisplayLinkEnabled,
+                    onModeChange = viewModel::setMonitorMode,
+                    onRequestPermission = viewModel::requestDisplayLinkPermission,
+                    onRescan = viewModel::rescanDisplayLink,
+                )
+                val frameSize = displaySize ?: settings.outputSize
+                FramePreview(previewSink, frameSize.width, frameSize.height)
+            }
+            SectionCard(stringResource(R.string.browser_title)) {
+                BrowserSection(
+                    session = browserSession,
+                    onOpenBrowser = { viewModel.selectSource(ContentSource.BROWSER) },
+                    onOpen = viewModel::openInBrowser,
+                    onBack = viewModel::browserBack,
+                    onReload = viewModel::browserReload,
+                    onHome = viewModel::browserHome,
+                    onClose = viewModel::closeBrowser,
+                )
+            }
+            SectionCard(stringResource(R.string.terminal_title)) {
+                SessionStatus(session)
+                TextSizeControl(
+                    textSizePx = settings.textSizePx,
+                    session = session,
+                    onChange = viewModel::changeTextSize,
+                )
+                ConnectionForm(
+                    saved = settings,
+                    session = session,
+                    onConnect = viewModel::connect,
+                    onDisconnect = viewModel::disconnect,
+                    onForgetHostKey = viewModel::forgetHostKey,
+                )
+                ClientKeySection(publicKey)
+            }
+            SectionCard(title = null) {
+                CaptureSection(
+                    serviceConnected = serviceConnected,
+                    inputAvailable = inputAvailable,
+                    captureActive = captureActive,
+                    onCaptureChange = viewModel::setCaptureRequested,
+                    onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                )
+            }
+            SectionCard(title = null) {
+                TroubleshootingSection(
+                    fullRedraw = settings.fullRedraw,
+                    onFullRedrawChange = viewModel::setFullRedraw,
+                    viewModel = viewModel,
+                )
+            }
         }
     }
 }
@@ -185,8 +198,19 @@ private fun TextSizeControl(textSizePx: Int, session: SessionState, onChange: (I
     }
 }
 
+/** One area of the screen, grouped on a card under its [title]. */
 @Composable
-private fun SourceSection(source: ContentSource, browserOpen: Boolean, onSelect: (ContentSource) -> Unit) {
+private fun SectionCard(title: String?, content: @Composable () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (title != null) Text(title, style = MaterialTheme.typography.titleLarge)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SourceSection(source: ContentSource, onSelect: (ContentSource) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.source_title), style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -198,7 +222,6 @@ private fun SourceSection(source: ContentSource, browserOpen: Boolean, onSelect:
             FilterChip(
                 selected = source == ContentSource.BROWSER,
                 onClick = { onSelect(ContentSource.BROWSER) },
-                enabled = browserOpen,
                 label = { Text(stringResource(R.string.source_browser)) },
             )
         }
@@ -208,15 +231,38 @@ private fun SourceSection(source: ContentSource, browserOpen: Boolean, onSelect:
 @Composable
 private fun BrowserSection(
     session: BrowserSession?,
+    onOpenBrowser: () -> Unit,
     onOpen: (String) -> Unit,
     onBack: () -> Unit,
     onReload: () -> Unit,
+    onHome: () -> Unit,
     onClose: () -> Unit,
 ) {
     val page = session?.page?.collectAsStateWithLifecycle()?.value
     var address by rememberSaveable { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(R.string.browser_title), style = MaterialTheme.typography.titleMedium)
+        if (page == null) {
+            Text(stringResource(R.string.browser_not_open), style = MaterialTheme.typography.bodyMedium)
+            Button(onClick = onOpenBrowser) { Text(stringResource(R.string.action_open_browser)) }
+        } else {
+            Text(
+                when {
+                    page.crashed -> stringResource(R.string.browser_crashed)
+                    page.loading -> stringResource(R.string.browser_loading, page.url)
+                    else -> page.title.ifEmpty { page.url }
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (page.crashed) MaterialTheme.colorScheme.error else Color.Unspecified,
+            )
+            // Wraps onto a second line on narrow phones rather than squeezing the last button.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onBack, enabled = page.canGoBack) { Text(stringResource(R.string.action_back)) }
+                OutlinedButton(onClick = onReload) { Text(stringResource(R.string.action_reload)) }
+                OutlinedButton(onClick = onHome) { Text(stringResource(R.string.action_home)) }
+                TextButton(onClick = onClose) { Text(stringResource(R.string.action_close_browser)) }
+            }
+        }
+        // A shortcut from the phone; the browser's own address bar on the monitor does the same.
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = address,
@@ -228,22 +274,6 @@ private fun BrowserSection(
             )
             Button(onClick = { onOpen(address) }, enabled = address.isNotBlank()) {
                 Text(stringResource(R.string.action_go))
-            }
-        }
-        if (page != null) {
-            Text(
-                when {
-                    page.crashed -> stringResource(R.string.browser_crashed)
-                    page.loading -> stringResource(R.string.browser_loading, page.url)
-                    else -> page.title.ifEmpty { page.url }
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = if (page.crashed) MaterialTheme.colorScheme.error else Color.Unspecified,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onBack, enabled = page.canGoBack) { Text(stringResource(R.string.action_back)) }
-                OutlinedButton(onClick = onReload) { Text(stringResource(R.string.action_reload)) }
-                TextButton(onClick = onClose) { Text(stringResource(R.string.action_close_browser)) }
             }
         }
     }

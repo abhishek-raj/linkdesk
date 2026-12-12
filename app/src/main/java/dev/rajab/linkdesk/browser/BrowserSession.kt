@@ -106,6 +106,8 @@ class BrowserSession(runtime: GeckoRuntime) : Closeable {
 
     fun load(url: String) = session.loadUri(url)
 
+    fun goHome() = load(BrowserHome.URI)
+
     fun goBack() = session.goBack()
 
     fun goForward() = session.goForward()

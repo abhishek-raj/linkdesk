@@ -60,8 +60,8 @@ and the bundled libusb is LGPL-2.1.
 2. Connect. The defaults (`127.0.0.1:8022`) reach Termux on the same phone; Termux accepts
    any username.
 3. Turn on **LinkDesk input capture** in Android's Accessibility settings.
-4. Switch on **Send external keyboard and mouse to the terminal**. Keyboard and mouse now
-   drive the terminal, even when another app is in front. The touchscreen and the phone's
+4. Switch on **Send external keyboard and mouse to LinkDesk**. Keyboard and mouse now
+   drive the terminal (or the browser), even when another app is in front. The touchscreen and the phone's
    own buttons are never captured.
 5. Give the keyboard and mouse back with **Ctrl+Alt+Esc**, the **Release** button in the
    notification, or the switch.
@@ -71,14 +71,17 @@ and the bundled libusb is LGPL-2.1.
    (from Android's prompt or **Allow USB access**). The terminal switches to the monitor's
    resolution; modes above 2560×1440 are stepped down to keep rendering smooth. Pick any
    mode the monitor supports under **Resolution**; the choice is remembered. Turn off
-   **Send the terminal to the monitor** to stop output without unplugging the adapter.
-8. To browse instead, type an address under **Browser** and tap **Go**. The monitor shows
-   a browser window (toolbar and page) that the captured keyboard and mouse control;
-   **Terminal** and **Browser** switch what the monitor shows. Desktop shortcuts work:
-   Ctrl+L, Alt+←/→ (or the mouse's back and forward buttons), F5, Ctrl+F and F3 to find in
-   the page, and F11 to hide the toolbar. Pages can go fullscreen (videos, for example); Esc
-   leaves fullscreen. Dropdowns and page dialogs open on the monitor. The browser is
-   experimental.
+   **Send to the monitor** to stop output, terminal or browser, without unplugging the
+   adapter.
+8. To browse instead, choose **Browser** under **On the monitor** (or tap **Open browser**).
+   The monitor shows a browser window, toolbar and page, that the captured keyboard and mouse
+   control; it starts on a home page that shows where the controls are. Type addresses or
+   search words in its address bar; the phone's **Open an address or search** field does the
+   same from the phone. **Terminal** and **Browser** switch what the monitor shows. Desktop
+   shortcuts work: Ctrl+L, Alt+←/→ (or the mouse's back and forward buttons), Alt+Home, F5,
+   Ctrl+F and F3 to find in the page, and F11 to hide the toolbar. Pages can go fullscreen
+   (videos, for example); Esc leaves fullscreen. Dropdowns and page dialogs open on the
+   monitor.
 
 ## How it works
 

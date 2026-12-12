@@ -81,6 +81,7 @@ class BrowserWindow(
             imeOptions = EditorInfo.IME_ACTION_GO
             setSelectAllOnFocus(true)
             showSoftInputOnFocus = false
+            hint = context.getString(R.string.browser_address_hint)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, BrowserStyle.TEXT_PX)
             setOnEditorActionListener { _, _, event ->
                 if (event == null || event.action == KeyEvent.ACTION_DOWN) {
@@ -157,7 +158,7 @@ class BrowserWindow(
                     back.isEnabled = state.canGoBack
                     forward.isEnabled = state.canGoForward
                     // Never overwrite what the user is typing.
-                    if (!address.hasFocus()) address.setText(state.url)
+                    if (!address.hasFocus()) address.setText(BrowserHome.displayed(state.url))
                 }
             }
         }
@@ -214,6 +215,7 @@ class BrowserWindow(
                 focusAddress()
             alt && key == KeyEvent.KEYCODE_DPAD_LEFT -> browser.goBack()
             alt && key == KeyEvent.KEYCODE_DPAD_RIGHT -> browser.goForward()
+            alt && key == KeyEvent.KEYCODE_MOVE_HOME -> browser.goHome()
             key == KeyEvent.KEYCODE_F5 || (ctrl && key == KeyEvent.KEYCODE_R) -> browser.reload()
             ctrl && key == KeyEvent.KEYCODE_F -> findBar.open()
             key == KeyEvent.KEYCODE_F3 || (ctrl && key == KeyEvent.KEYCODE_G) ->
@@ -221,7 +223,7 @@ class BrowserWindow(
             key == KeyEvent.KEYCODE_ESCAPE && findBar.isOpen -> findBar.close()
             key == KeyEvent.KEYCODE_ESCAPE && browser.page.value.fullScreen -> browser.exitFullScreen()
             key == KeyEvent.KEYCODE_ESCAPE && address.hasFocus() -> {
-                address.setText(browser.page.value.url)
+                address.setText(BrowserHome.displayed(browser.page.value.url))
                 focusPage()
             }
             key == KeyEvent.KEYCODE_F11 -> {
