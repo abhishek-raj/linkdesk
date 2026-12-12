@@ -8,6 +8,8 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import dev.rajab.linkdesk.display.FrameSink
 import dev.rajab.linkdesk.display.FrameSize
 import dev.rajab.linkdesk.input.MouseSample
+import dev.rajab.linkdesk.screen.VirtualScreen
+import dev.rajab.linkdesk.screen.WindowInput
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,8 +18,9 @@ import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
 
 /**
- * Owns the GeckoView runtime and the single browser page. The runtime is started on first use:
- * it is large and one per process.
+ * Owns the browser: the GeckoView runtime, the page, and the virtual screen that shows the
+ * browser window on the monitor. Everything starts on first use; the runtime is large and
+ * there can be only one per process.
  *
  * Threading: main thread only, as GeckoView requires.
  */
@@ -27,40 +30,62 @@ class BrowserController(private val context: Context, private val sink: FrameSin
     val session: StateFlow<BrowserSession?> = _session.asStateFlow()
 
     private var size = FrameSize(1920, 1080)
+    private var screen: VirtualScreen? = null
+    private var window: BrowserWindow? = null
+    private var input: WindowInput? = null
 
     /** Opens [text] (a URL, host or search terms), starting the browser if needed. */
     fun open(text: String) {
         val uri = UrlInput.toUri(text) ?: return
-        val current = _session.value ?: BrowserSession(context, runtime(), sink, size).also { _session.value = it }
-        current.load(uri)
+        (_session.value ?: start()).load(uri)
     }
 
     fun close() {
         stayInForeground.release()
+        window?.dismiss()
+        window = null
+        input = null
         _session.value?.close()
         _session.value = null
+        screen?.close()
+        screen = null
     }
 
     fun setSize(newSize: FrameSize) {
         size = newSize
-        _session.value?.resize(newSize)
+        screen?.resize(newSize)
+        input?.resize(newSize)
     }
 
-    fun sendKey(event: KeyEvent) = _session.value?.sendKey(event)
+    fun sendKey(event: KeyEvent) = input?.onKey(event)
 
-    fun sendMouse(sample: MouseSample) = _session.value?.sendMouse(sample)
+    fun sendMouse(sample: MouseSample) = input?.onMouse(sample)
 
-    fun releasePointer() = _session.value?.releasePointer()
+    fun releasePointer() = input?.release()
 
-    fun requestRedraw() = _session.value?.requestRedraw()
+    fun requestRedraw() = screen?.requestRedraw()
 
-    fun debugSummary(): String = _session.value?.debugSummary() ?: "browser: not open"
+    fun debugSummary(): String {
+        val page = _session.value ?: return "browser: not open"
+        val keys = input?.let { "keys=${it.keysDelivered} handled=${it.keysHandled}" }
+        return "browser: ${screen?.debugSummary()} | $keys | page=${page.page.value}"
+    }
+
+    private fun start(): BrowserSession {
+        val newScreen = VirtualScreen(context, sink, size)
+        val browser = BrowserSession(runtime())
+        val newWindow = BrowserWindow(context, newScreen.display, browser, onOpen = ::open)
+        newWindow.show()
+        screen = newScreen
+        window = newWindow
+        input = WindowInput(newScreen) { newWindow.window?.decorView }
+        _session.value = browser
+        return browser
+    }
 
     private fun runtime(): GeckoRuntime = runtime ?: GeckoRuntime.create(
         context,
-        GeckoRuntimeSettings.Builder()
-            // Pages are laid out for a desktop monitor, not the phone's dense screen.
-            .displayDensityOverride(DESKTOP_DENSITY)
+        DesktopProfile.apply(GeckoRuntimeSettings.Builder(), context.filesDir, size)
             .consoleOutput(false)
             .build(),
     ).also {
@@ -97,9 +122,5 @@ class BrowserController(private val context: Context, private val sink: FrameSin
                 holding = false
             }
         }
-    }
-
-    private companion object {
-        const val DESKTOP_DENSITY = 1.0f
     }
 }

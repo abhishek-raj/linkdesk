@@ -8,8 +8,9 @@ and mouse control it while the phone's touchscreen stays free for other apps.
 Rendering a terminal directly is much lighter than running an X server, desktop and VNC,
 and gives sharper text for tools like Neovim.
 
-**Status:** terminal output works on DisplayLink monitors and in an in-app preview. A VNC
-backend for graphical apps is planned.
+**Status:** terminal output works on DisplayLink monitors and in an in-app preview. An
+experimental web browser (Mozilla GeckoView) can be shown on the monitor instead of the
+terminal. A VNC backend for graphical apps is planned.
 
 ## Requirements
 
@@ -71,6 +72,10 @@ and the bundled libusb is LGPL-2.1.
    resolution; modes above 2560×1440 are stepped down to keep rendering smooth. Pick any
    mode the monitor supports under **Resolution**; the choice is remembered. Turn off
    **Send the terminal to the monitor** to stop output without unplugging the adapter.
+8. To browse instead, type an address under **Browser** and tap **Go**. The monitor shows
+   a browser window (toolbar and page) that the captured keyboard and mouse control;
+   **Terminal** and **Browser** switch what the monitor shows. Desktop shortcuts work:
+   Ctrl+L, Alt+←/→, F5. The browser is experimental.
 
 ## How it works
 
@@ -90,7 +95,9 @@ external keyboard/mouse ─▶ InputCaptureService ─▶ SessionManager ─▶ 
 | `terminal` | `RemoteTerminal` (emulator, rendering, I/O threads), key encoding, mouse reporting |
 | `input` | Accessibility capture service, pointer tracking, key routing, capture state |
 | `session` | The single session's lifecycle, outliving the activity |
-| `display` | Frame sinks |
+| `display` | Frame sinks, terminal/browser source switch |
+| `screen` | A private virtual display at the monitor's size, its frame copy and pointer, and input injection into its window |
+| `browser` | GeckoView runtime and page, the browser window shown on the virtual display, desktop profile |
 | `displaylink` | USB permission and adapter lifecycle, monitor detection and mode choice, frame output |
 | `app/src/main/cpp` | JNI bridge to DisplayLink Direct, libusb build, USB workarounds for non-rooted Android |
 | `ui` | Compose settings screen and preview |
@@ -116,9 +123,112 @@ Design notes:
   root is needed. Frames are Android `ARGB_8888` bitmaps sent as the SDK's `XBGR` format.
   Small libc interposers (adapted from the SDK's MIT-licensed Android sample) keep libusb
   away from operations that SELinux denies to apps. Adapter firmware is never updated.
-- **Security:** the client key is generated on the device and stored in
-  `noBackupFilesDir`. A host's first key is remembered; a different key is refused until
-  you tap **Forget saved host key**. The accessibility service reads no screen content.
+- **Browser:** the browser window is an ordinary Android window (a `Presentation`) on a
+  private virtual display that only LinkDesk can draw on. Android renders it with the GPU;
+  LinkDesk copies each frame, draws the pointer and sends it to the monitor. Captured input
+  is injected into that window as a real mouse and keyboard would be. A desktop profile
+  makes pages see a mouse with hover, no touchscreen, the monitor's screen size and one CSS
+  pixel per monitor pixel, so sites use their desktop layouts.
+- **Security:** see [Security](#security).
+
+## Security
+
+LinkDesk handles two kinds of untrusted input: web pages in the browser, and whatever an SSH
+server sends to the terminal. Both are handled by maintained libraries rather than our own
+code, so the main job is keeping those libraries current. This section records what each
+part relies on and what is still to be done. Versions are as of December 2026.
+
+### Web browser
+
+**Engine.** The browser is Mozilla's prebuilt [GeckoView](https://mozilla.github.io/geckoview/)
+(`org.mozilla.geckoview:geckoview-arm64-v8a`, release channel) from Mozilla's Maven
+repository: the same engine as Firefox for Android. LinkDesk does not build, patch or fork
+Gecko; it only supplies the window, toolbar and input around it. From the engine it
+inherits:
+
+- Each site's content in separate processes running in Android's isolated-process sandbox
+  (they appear as `sandboxed_tab_…` in diagnostics), and rendering in a separate GPU process.
+- Firefox's TLS and certificate checks and same-origin policy.
+
+**What LinkDesk changes.** `DesktopProfile` sets a few engine preferences so pages treat the
+monitor as a desktop screen: pointer capabilities (`ui.primaryPointerCapabilities`,
+`ui.allPointerCapabilities`), touch events off, classic scrollbars, display density, screen
+size, and mobile auto-zoom off. None of them relaxes a security check. They are written to a
+file in app-private storage that GeckoView reads at startup; nothing else is read from it.
+
+**Safe defaults today.** LinkDesk installs no permission or prompt handler yet, and GeckoView
+then refuses every site permission request (camera, microphone, location, notifications) and
+dismisses page dialogs. The app does not request Android camera, microphone or location
+permissions at all. There are no extensions, downloads or file uploads yet.
+
+**To do before a public release:**
+
+- Turn on site isolation (`fissionEnabled`), HTTPS-only mode (`allowInsecureConnections`)
+  and tracking protection, and confirm Safe Browsing's providers are configured.
+- Permission and dialog prompts that always name the requesting site, with deny as default.
+- Show the page's real URL in the address bar at all times (no spoofing through titles or
+  pushState), and block or confirm links that try to open other apps (`intent://` and
+  similar).
+- Extensions only from addons.mozilla.org, which requires Mozilla-signed extensions.
+
+**Updates are the main risk.** Mozilla releases a new GeckoView every four weeks, plus
+further builds of the same version for urgent fixes (161.0 shipped on 18 and 30 November
+2026). Its Maven repository offers no long-term-support version, so every Firefox security
+advisory needs a LinkDesk release. Because LinkDesk uses Mozilla's prebuilt GeckoView, a
+fix is available to us the day Mozilla ships it; we only change the version and release.
+Other GeckoView-based browsers show the alternative:
+
+| Browser | Based on | Gecko |
+|---|---|---|
+| Firefox, Firefox Focus | Mozilla's own apps | Mozilla's prebuilt GeckoView |
+| Fennec F-Droid | Firefox for Android without proprietary parts | rebuilt from source by F-Droid; 161 was current there while 162 was out |
+| IronFox | hardened successor of Mull | rebuilt from source |
+| Iceraven | volunteer fork with more extensions | releases have lagged Firefox by months |
+| Tor Browser | Firefox for Android over Tor | rebuilt from source, Firefox ESR |
+| Wolvic | own VR interface, like LinkDesk's own monitor interface | Mozilla's GeckoView |
+
+Rebuilding from source means trusting the source rather than Mozilla's build servers, and
+allows removing parts, but delays fixes by days to weeks, and by months for small volunteer
+forks. LinkDesk chooses getting fixes on the day they ship.
+
+### SSH client
+
+- **Libraries:** [sshj](https://github.com/hierynomus/sshj) 0.50.0 for the SSH protocol, with
+  [Bouncy Castle](https://www.bouncycastle.org/) 1.87 and asn-one 0.8.0 for cryptography;
+  Termux's `terminal-emulator` 0.118.3 parses everything the server sends. All are the
+  latest releases. sshj has had real vulnerabilities, such as Terrapin
+  (CVE-2023-48795, fixed in 0.38.0), so it is tracked like GeckoView.
+- **Keys:** the app's Ed25519 client key is generated on the device and stored in
+  `noBackupFilesDir`, inside the app sandbox and excluded from backups.
+- **Host keys:** trust on first use. A host's first key is remembered; a different key is
+  refused until you tap **Forget saved host key**.
+- **Input capture:** the accessibility service reads no screen content and never records
+  which keys were typed; diagnostics only count keys.
+- **To do:** keep the private key in Android's hardware-backed Keystore, and show the host
+  key fingerprint for confirmation on first connection.
+
+### DisplayLink and libusb
+
+The DisplayLink Direct SDK is a closed-source Synaptics library that runs inside the app
+process. Its version and libusb's are pinned and checked against SHA-256 checksums by
+`scripts/fetch-displaylink-sdk.sh`, so they change only when the script is updated. Adapter
+firmware is never updated by LinkDesk.
+
+### Keeping dependencies current
+
+Planned, before the first public release:
+
+1. **Finding out:** Dependabot or Renovate for version updates (including Mozilla's Maven
+   repository), GitHub security alerts and [OSV-Scanner](https://google.github.io/osv-scanner/)
+   in CI, and watching [Mozilla's security advisories](https://www.mozilla.org/security/advisories/)
+   and sshj's releases.
+2. **Building:** a GitHub Actions workflow that runs the tests and publishes a signed APK to
+   GitHub Releases. A GeckoView update is usually only a version change.
+3. **Delivering:** an in-app update check against GitHub Releases, or
+   [Obtainium](https://github.com/ImranR98/Obtainium). Every release is signed with the same
+   key, which is backed up safely.
+4. **Timing:** a release for every GeckoView release, and within days of a critical Firefox
+   advisory. The app may warn when its GeckoView is more than one release old.
 
 ## Tests
 
@@ -146,14 +256,17 @@ to read logs. If the monitor shows leftover text or cursor trails, turn on
 - Frames are rendered and compressed on the CPU.
 - Google Play would require an accessibility-use declaration; the app is meant for
   sideloading for now.
+- The browser has a single page and no tabs, extensions, downloads, page zoom or site
+  permissions yet. The monitor size reported to pages applies after restarting the app.
 
 ## License
 
 LinkDesk is licensed under the [Apache License 2.0](LICENSE).
 
 It uses Termux's `terminal-emulator` and `terminal-view` (Apache-2.0, unlike the rest of
-Termux), [sshj](https://github.com/hierynomus/sshj) (Apache-2.0) and
-[Bouncy Castle](https://www.bouncycastle.org/) (MIT).
+Termux), [sshj](https://github.com/hierynomus/sshj) (Apache-2.0),
+[Bouncy Castle](https://www.bouncycastle.org/) (MIT) and Mozilla
+[GeckoView](https://mozilla.github.io/geckoview/) (MPL-2.0, used unmodified).
 `app/src/main/cpp/android_usb_shims.cpp` is adapted from the DisplayLink Direct Android
 sample (MIT, Synaptics Incorporated). The optional DisplayLink Direct SDK (proprietary) and
 libusb (LGPL-2.1) are downloaded separately and keep their own licenses.

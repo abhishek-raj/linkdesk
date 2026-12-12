@@ -1,0 +1,113 @@
+package dev.rajab.linkdesk.screen
+
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import dev.rajab.linkdesk.display.FrameSize
+import dev.rajab.linkdesk.input.MouseSample
+import dev.rajab.linkdesk.input.PointerAction
+import dev.rajab.linkdesk.input.PointerTracker
+
+/**
+ * Delivers the captured mouse and keyboard to the window shown on [screen], the way Android
+ * delivers a real mouse and keyboard: button presses as touch events from a mouse, hover and the
+ * wheel as generic motion events, and keys to the focused view. The window decides which of its
+ * views gets each event.
+ *
+ * Threading: main thread.
+ */
+class WindowInput(private val screen: VirtualScreen, private val window: () -> View?) {
+    private var pointer = PointerTracker(screen.size.width, screen.size.height)
+    private var heldButtons = 0
+    private var downTime = 0L
+
+    /** Key presses delivered, and how many the window handled. */
+    var keysDelivered = 0
+        private set
+    var keysHandled = 0
+        private set
+
+    fun resize(size: FrameSize) {
+        release()
+        pointer = PointerTracker(size.width, size.height)
+    }
+
+    fun onMouse(sample: MouseSample) {
+        for (action in pointer.process(sample)) {
+            when (action) {
+                is PointerAction.Moved -> {
+                    screen.moveCursor(action.x, action.y)
+                    dispatch(if (heldButtons == 0) MotionEvent.ACTION_HOVER_MOVE else MotionEvent.ACTION_MOVE)
+                }
+                is PointerAction.Pressed -> {
+                    val first = heldButtons == 0
+                    heldButtons = heldButtons or action.button.androidMask
+                    if (first) {
+                        downTime = SystemClock.uptimeMillis()
+                        dispatch(MotionEvent.ACTION_DOWN)
+                    } else {
+                        dispatch(MotionEvent.ACTION_MOVE)
+                    }
+                }
+                is PointerAction.Released -> {
+                    heldButtons = heldButtons and action.button.androidMask.inv()
+                    dispatch(if (heldButtons == 0) MotionEvent.ACTION_UP else MotionEvent.ACTION_MOVE)
+                }
+                is PointerAction.Scrolled -> dispatch(MotionEvent.ACTION_SCROLL, action.steps.toFloat())
+            }
+        }
+    }
+
+    fun onKey(original: KeyEvent): Boolean {
+        val target = window() ?: return false
+        // A copy: the accessibility service recycles the original once it returns, while views
+        // such as GeckoView may still read it later.
+        val handled = target.dispatchKeyEvent(KeyEvent(original))
+        if (original.action == KeyEvent.ACTION_DOWN) {
+            keysDelivered++
+            if (handled) keysHandled++
+        }
+        return handled
+    }
+
+    /** Releases held mouse buttons, e.g. when input capture stops mid-drag. */
+    fun release() {
+        pointer.releaseAll()
+        if (heldButtons == 0) return
+        heldButtons = 0
+        dispatch(MotionEvent.ACTION_UP)
+    }
+
+    private fun dispatch(action: Int, verticalScroll: Float = 0f) {
+        val target = window() ?: return
+        val event = mouseEvent(action, verticalScroll)
+        // Android's input pipeline routes a mouse's button and drag actions as touch events, and
+        // hover and wheel actions as generic motion events.
+        when (action) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> target.dispatchTouchEvent(event)
+            else -> target.dispatchGenericMotionEvent(event)
+        }
+        event.recycle()
+    }
+
+    private fun mouseEvent(action: Int, verticalScroll: Float): MotionEvent {
+        val now = SystemClock.uptimeMillis()
+        val properties = MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_MOUSE
+        }
+        val coords = MotionEvent.PointerCoords().apply {
+            x = pointer.x
+            y = pointer.y
+            pressure = if (heldButtons != 0) 1f else 0f
+            setAxisValue(MotionEvent.AXIS_VSCROLL, verticalScroll)
+        }
+        val gestureStart = if (heldButtons != 0 || action == MotionEvent.ACTION_UP) downTime else now
+        return MotionEvent.obtain(
+            gestureStart, now, action, 1, arrayOf(properties), arrayOf(coords),
+            0, heldButtons, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0,
+        )
+    }
+}
