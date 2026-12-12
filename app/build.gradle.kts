@@ -9,8 +9,6 @@ val displayLinkSdk: File = rootProject.file("third_party/displaylink-direct")
 val libusbSource: File = rootProject.file("third_party/libusb")
 val displayLinkEnabled: Boolean =
     displayLinkSdk.resolve("include/dlsdk/dlsdk.h").isFile && libusbSource.resolve("libusb/core.c").isFile
-// DisplayLink Direct ships Android binaries for arm64 only.
-val displayLinkAbi = "arm64-v8a"
 
 android {
     namespace = "dev.rajab.linkdesk"
@@ -28,8 +26,10 @@ android {
         versionCode = 1
         versionName = "0.1.0"
 
+        // GeckoView is used in its arm64-only build.
+        ndk { abiFilters += "arm64-v8a" }
+
         if (displayLinkEnabled) {
-            ndk { abiFilters += displayLinkAbi }
             externalNativeBuild {
                 cmake {
                     arguments += listOf(
@@ -90,6 +90,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.kotlinx.coroutines.android)
@@ -99,6 +100,7 @@ dependencies {
     implementation(libs.bouncycastle.prov)
     implementation(libs.termux.terminal.emulator)
     implementation(libs.termux.terminal.view)
+    implementation(libs.geckoview)
 
     testImplementation(libs.junit)
 }

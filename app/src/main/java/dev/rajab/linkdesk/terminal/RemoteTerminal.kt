@@ -2,9 +2,6 @@ package dev.rajab.linkdesk.terminal
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Handler
@@ -18,6 +15,7 @@ import com.termux.terminal.TextStyle
 import com.termux.view.TerminalRenderer
 import dev.rajab.linkdesk.diagnostics.StageTimer
 import dev.rajab.linkdesk.display.FrameSink
+import dev.rajab.linkdesk.display.PointerCursor
 import dev.rajab.linkdesk.input.MouseBatcher
 import dev.rajab.linkdesk.input.MouseSample
 import dev.rajab.linkdesk.input.PointerAction
@@ -31,7 +29,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
@@ -425,53 +422,5 @@ class RemoteTerminal(
         const val READ_BUFFER_BYTES = 8192
         const val FRAME_INTERVAL_MS = 16L
         const val NO_SELECTION = -1
-    }
-}
-
-/** The mouse cursor drawn into frames; the external display has no cursor of its own. */
-private class PointerCursor(cellHeightPx: Int) {
-    private val scale = cellHeightPx / ARROW_HEIGHT
-    private val arrow = Path().apply {
-        moveTo(0f, 0f)
-        lineTo(0f, 16f)
-        lineTo(4f, 12f)
-        lineTo(7f, 19f)
-        lineTo(9.5f, 18f)
-        lineTo(6.5f, 11f)
-        lineTo(11.5f, 11f)
-        close()
-    }
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-    private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.BLACK
-        style = Paint.Style.STROKE
-        strokeWidth = 1f
-    }
-
-    /** The pixels [draw] can touch at ([x], [y]), clipped to the frame. */
-    fun bounds(x: Float, y: Float, frameWidth: Int, frameHeight: Int): Rect {
-        val margin = OUTLINE_MARGIN
-        return Rect(
-            (x - margin).toInt().coerceAtLeast(0),
-            (y - margin).toInt().coerceAtLeast(0),
-            ceil(x + ARROW_WIDTH * scale + margin).toInt().coerceAtMost(frameWidth),
-            ceil(y + ARROW_HEIGHT * scale + margin).toInt().coerceAtMost(frameHeight),
-        )
-    }
-
-    fun draw(canvas: Canvas, x: Float, y: Float) {
-        canvas.save()
-        canvas.translate(x, y)
-        canvas.scale(scale, scale)
-        canvas.drawPath(arrow, fill)
-        canvas.drawPath(arrow, outline)
-        canvas.restore()
-    }
-
-    private companion object {
-        const val ARROW_WIDTH = 11.5f
-        const val ARROW_HEIGHT = 19f
-        // Covers the outline stroke and antialiasing.
-        const val OUTLINE_MARGIN = 2f
     }
 }

@@ -3,7 +3,9 @@ package dev.rajab.linkdesk.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.rajab.linkdesk.AppContainer
+import dev.rajab.linkdesk.browser.BrowserSession
 import dev.rajab.linkdesk.diagnostics.DiagnosticsReport
+import dev.rajab.linkdesk.display.ContentSource
 import dev.rajab.linkdesk.display.DisplayMode
 import dev.rajab.linkdesk.display.FrameSize
 import dev.rajab.linkdesk.displaylink.DisplayLinkState
@@ -21,6 +23,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val sessionState: StateFlow<SessionState> = container.sessionManager.state
     val captureActive: StateFlow<Boolean> = container.inputCapture.captureActive
     val inputServiceConnected: StateFlow<Boolean> = container.inputCapture.serviceConnected
+    val inputAvailable: StateFlow<Boolean> = container.inputCapture.inputAvailable
+    val contentSource: StateFlow<ContentSource> = container.sourceSwitch.active
+    val browserSession: StateFlow<BrowserSession?> = container.browser.session
     val displayLinkState: StateFlow<DisplayLinkState> = container.displayLink.state
     val displaySize: StateFlow<FrameSize?> = container.displayLink.activeSize
     val displayLinkEnabled: StateFlow<Boolean> = container.displayLink.enabled
@@ -63,6 +68,23 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setDisplayLinkEnabled(enabled: Boolean) = container.displayLink.setEnabled(enabled)
 
+    fun selectSource(source: ContentSource) = container.sourceSwitch.select(source)
+
+    /** Opens a URL, host or search in the browser and shows the browser on the monitor. */
+    fun openInBrowser(text: String) {
+        container.browser.open(text)
+        container.sourceSwitch.select(ContentSource.BROWSER)
+    }
+
+    fun browserBack() = container.browser.session.value?.goBack()
+
+    fun browserReload() = container.browser.session.value?.reload()
+
+    fun closeBrowser() {
+        container.browser.close()
+        container.sourceSwitch.select(ContentSource.TERMINAL)
+    }
+
     fun setFullRedraw(enabled: Boolean) = container.settingsRepository.save(settings.value.copy(fullRedraw = enabled))
 
     /** Saves the monitor's mode (null: automatic), which switches the monitor if it is on. */
@@ -74,7 +96,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 "service=${inputServiceConnected.value}\npreview=${container.previewSink.stats.value}\n" +
                 "terminal=${container.sessionManager.debugSummary()}\n" +
                 "outputs=${container.frameSinks.timingSummary()}\n" +
+                "source=${contentSource.value} ${container.browser.debugSummary()}\n" +
                 "displaylink=${displayLinkState.value}\n" +
+                "processes=${container.processSummary()}\n" +
                 "input log:\n${container.inputLog.dump()}",
         )
     }

@@ -1,6 +1,5 @@
 package dev.rajab.linkdesk.diagnostics
 
-import android.os.Process
 import java.util.concurrent.TimeUnit
 
 /** Builds a plain-text report of the app's threads and recent log, for pasting into a bug report. */
@@ -27,12 +26,15 @@ object DiagnosticsReport {
     }
 
     private fun ownLog(): String = runCatching {
+        // Apps can only read their own log, which covers GeckoView's child processes too. "-t" would
+        // pick the last lines of the whole device log before filtering, often leaving nothing.
         val process = ProcessBuilder(
             // Warnings and errors only; the info level is flooded by SurfaceView updates.
-            "logcat", "-d", "-v", "time", "-t", LOG_LINES.toString(), "--pid", Process.myPid().toString(), "*:W",
+            // GeckoRuntime's debug level shows when GeckoView pauses for the background.
+            "logcat", "-d", "-v", "time", "GeckoRuntime:D", "*:W",
         ).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().use { it.readText() }
+        val lines = process.inputStream.bufferedReader().use { it.readLines() }
         process.waitFor(LOGCAT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        output
+        lines.takeLast(LOG_LINES).joinToString("\n")
     }.getOrElse { "logcat failed: $it" }
 }

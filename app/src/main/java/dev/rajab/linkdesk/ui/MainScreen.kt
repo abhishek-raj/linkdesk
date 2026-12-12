@@ -20,6 +20,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -46,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rajab.linkdesk.R
+import dev.rajab.linkdesk.browser.BrowserSession
+import dev.rajab.linkdesk.display.ContentSource
 import dev.rajab.linkdesk.display.DisplayMode
 import dev.rajab.linkdesk.display.SurfacePreviewSink
 import dev.rajab.linkdesk.displaylink.DisplayLinkState
@@ -69,6 +72,9 @@ fun MainScreen(
     val displayLink by viewModel.displayLinkState.collectAsStateWithLifecycle()
     val displaySize by viewModel.displaySize.collectAsStateWithLifecycle()
     val displayLinkEnabled by viewModel.displayLinkEnabled.collectAsStateWithLifecycle()
+    val inputAvailable by viewModel.inputAvailable.collectAsStateWithLifecycle()
+    val contentSource by viewModel.contentSource.collectAsStateWithLifecycle()
+    val browserSession by viewModel.browserSession.collectAsStateWithLifecycle()
 
     Scaffold { padding ->
         Column(
@@ -94,9 +100,17 @@ fun MainScreen(
                 onForgetHostKey = viewModel::forgetHostKey,
             )
             ClientKeySection(publicKey)
+            SourceSection(contentSource, browserOpen = browserSession != null, onSelect = viewModel::selectSource)
+            BrowserSection(
+                session = browserSession,
+                onOpen = viewModel::openInBrowser,
+                onBack = viewModel::browserBack,
+                onReload = viewModel::browserReload,
+                onClose = viewModel::closeBrowser,
+            )
             CaptureSection(
                 serviceConnected = serviceConnected,
-                sessionConnected = session is SessionState.Connected,
+                inputAvailable = inputAvailable,
                 captureActive = captureActive,
                 onCaptureChange = viewModel::setCaptureRequested,
                 onOpenAccessibilitySettings = onOpenAccessibilitySettings,
@@ -166,6 +180,70 @@ private fun TextSizeControl(textSizePx: Int, session: SessionState, onChange: (I
             stringResource(R.string.text_size_grid, session.columns, session.rows),
             style = MaterialTheme.typography.bodySmall,
         )
+    }
+}
+
+@Composable
+private fun SourceSection(source: ContentSource, browserOpen: Boolean, onSelect: (ContentSource) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.source_title), style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = source == ContentSource.TERMINAL,
+                onClick = { onSelect(ContentSource.TERMINAL) },
+                label = { Text(stringResource(R.string.source_terminal)) },
+            )
+            FilterChip(
+                selected = source == ContentSource.BROWSER,
+                onClick = { onSelect(ContentSource.BROWSER) },
+                enabled = browserOpen,
+                label = { Text(stringResource(R.string.source_browser)) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun BrowserSection(
+    session: BrowserSession?,
+    onOpen: (String) -> Unit,
+    onBack: () -> Unit,
+    onReload: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val page = session?.page?.collectAsStateWithLifecycle()?.value
+    var address by rememberSaveable { mutableStateOf("") }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.browser_title), style = MaterialTheme.typography.titleMedium)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = address,
+                onValueChange = { address = it },
+                label = { Text(stringResource(R.string.browser_address)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                modifier = Modifier.weight(1f),
+            )
+            Button(onClick = { onOpen(address) }, enabled = address.isNotBlank()) {
+                Text(stringResource(R.string.action_go))
+            }
+        }
+        if (page != null) {
+            Text(
+                when {
+                    page.crashed -> stringResource(R.string.browser_crashed)
+                    page.loading -> stringResource(R.string.browser_loading, page.url)
+                    else -> page.title.ifEmpty { page.url }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (page.crashed) MaterialTheme.colorScheme.error else Color.Unspecified,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onBack, enabled = page.canGoBack) { Text(stringResource(R.string.action_back)) }
+                OutlinedButton(onClick = onReload) { Text(stringResource(R.string.action_reload)) }
+                TextButton(onClick = onClose) { Text(stringResource(R.string.action_close_browser)) }
+            }
+        }
     }
 }
 
@@ -262,7 +340,7 @@ private fun ClientKeySection(publicKey: String?) {
 @Composable
 private fun CaptureSection(
     serviceConnected: Boolean,
-    sessionConnected: Boolean,
+    inputAvailable: Boolean,
     captureActive: Boolean,
     onCaptureChange: (Boolean) -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -281,7 +359,7 @@ private fun CaptureSection(
             Switch(
                 checked = captureActive,
                 onCheckedChange = onCaptureChange,
-                enabled = serviceConnected && sessionConnected,
+                enabled = serviceConnected && inputAvailable,
             )
         }
         Text(stringResource(R.string.capture_hint, CaptureHotkey.LABEL), style = MaterialTheme.typography.bodySmall)

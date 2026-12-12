@@ -50,6 +50,18 @@
     <string name="action_allow_usb">Allow USB access</string>
     <string name="action_rescan">Check again</string>
 
+    <string name="source_title">On the monitor</string>
+    <string name="source_terminal">Terminal</string>
+    <string name="source_browser">Browser</string>
+    <string name="browser_title">Browser (prototype)</string>
+    <string name="browser_address">Address or search</string>
+    <string name="browser_loading">Loading %1$s…</string>
+    <string name="browser_crashed">The page crashed. Reload or open another page.</string>
+    <string name="action_go">Go</string>
+    <string name="action_back">Back</string>
+    <string name="action_reload">Reload</string>
+    <string name="action_close_browser">Close browser</string>
+
     <string name="preview_title">Preview</string>
     <string name="preview_stats">frames %1$d · shown %2$d · no surface %3$d · lock failed %4$d · content %5$s</string>
 

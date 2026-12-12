@@ -9,6 +9,9 @@ class LinkDeskApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // GeckoView runs web content in extra processes of this app, which also create an
+        // Application; only the main process runs sessions, capture and display output.
+        if (getProcessName() != packageName) return
         SecurityProviders.installBouncyCastle()
         container = AppContainer(this)
     }

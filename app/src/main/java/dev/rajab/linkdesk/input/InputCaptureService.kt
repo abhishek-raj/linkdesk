@@ -12,7 +12,6 @@ import android.view.MotionEvent
 import android.view.accessibility.AccessibilityEvent
 import dev.rajab.linkdesk.LinkDeskApplication
 import dev.rajab.linkdesk.diagnostics.EventLog
-import dev.rajab.linkdesk.session.SessionManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -32,7 +31,7 @@ class InputCaptureService : AccessibilityService() {
 
     private data class Routing(val filterKeys: Boolean, val captureInput: Boolean)
 
-    private lateinit var sessions: SessionManager
+    private lateinit var input: InputRouter
     private lateinit var capture: InputCaptureController
     private lateinit var notifier: CaptureNotifier
     private lateinit var log: EventLog
@@ -50,7 +49,7 @@ class InputCaptureService : AccessibilityService() {
 
     override fun onServiceConnected() {
         val container = (application as LinkDeskApplication).container
-        sessions = container.sessionManager
+        input = container.inputRouter
         capture = container.inputCapture
         notifier = CaptureNotifier(this)
         log = container.inputLog
@@ -60,8 +59,8 @@ class InputCaptureService : AccessibilityService() {
 
         scope = MainScope().apply {
             launch {
-                // Keys are filtered whenever a session is up so the hotkey can turn capture on.
-                combine(capture.sessionConnected, capture.captureActive, ::Routing)
+                // Keys are filtered whenever input is possible so the hotkey can turn capture on.
+                combine(capture.inputAvailable, capture.captureActive, ::Routing)
                     .distinctUntilChanged()
                     .collect(::applyRouting)
             }
@@ -72,7 +71,10 @@ class InputCaptureService : AccessibilityService() {
         val external = event.device?.isExternal == true
         val consumed = when (event.action) {
             KeyEvent.ACTION_DOWN -> onKeyDown(event, external)
-            KeyEvent.ACTION_UP -> keyRouter.onKeyUp(event.deviceId, event.keyCode)
+            KeyEvent.ACTION_UP -> keyRouter.onKeyUp(event.deviceId, event.keyCode).also { consumed ->
+                // Pages need key releases too, e.g. to stop a held arrow key.
+                if (consumed && capturing && !event.isFromSource(InputDevice.SOURCE_MOUSE)) input.onKey(event)
+            }
             else -> false
         }
         // Which keys were typed is never logged: diagnostics are pasted into bug reports.
@@ -83,7 +85,7 @@ class InputCaptureService : AccessibilityService() {
     }
 
     override fun onMotionEvent(event: MotionEvent) {
-        if (capturing) sessions.sendMouse(event.toMouseSample())
+        if (capturing) input.onMouse(event.toMouseSample())
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) = Unit
@@ -112,7 +114,7 @@ class InputCaptureService : AccessibilityService() {
         val consume = keyRouter.onKeyDown(event.deviceId, event.keyCode, event.repeatCount, capturing && external)
         // A mouse's side buttons arrive as BACK/FORWARD keys; swallow them without typing.
         if (consume && capturing && !event.isFromSource(InputDevice.SOURCE_MOUSE)) {
-            sessions.sendKey(event.toKeyInput())
+            input.onKey(event)
         }
         return consume
     }
@@ -132,7 +134,7 @@ class InputCaptureService : AccessibilityService() {
                 "motionSources=0x${Integer.toHexString(applied?.motionEventSources ?: -1)}",
         )
 
-        if (capturing && !routing.captureInput) sessions.releasePointer()
+        if (capturing && !routing.captureInput) input.releasePointer()
         capturing = routing.captureInput
         if (capturing) notifier.show() else notifier.hide()
     }
@@ -144,7 +146,7 @@ class InputCaptureService : AccessibilityService() {
         activeScope.cancel()
         unregisterReceiver(releaseReceiver)
         notifier.hide()
-        if (capturing) sessions.releasePointer()
+        if (capturing) input.releasePointer()
         capturing = false
         capture.onServiceConnectionChanged(false)
     }

@@ -1,0 +1,105 @@
+package dev.rajab.linkdesk.browser
+
+import android.content.Context
+import android.view.KeyEvent
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import dev.rajab.linkdesk.display.FrameSink
+import dev.rajab.linkdesk.display.FrameSize
+import dev.rajab.linkdesk.input.MouseSample
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.mozilla.gecko.GeckoThread
+import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoRuntimeSettings
+
+/**
+ * Owns the GeckoView runtime and the single browser page. The runtime is started on first use:
+ * it is large and one per process.
+ *
+ * Threading: main thread only, as GeckoView requires.
+ */
+class BrowserController(private val context: Context, private val sink: FrameSink) {
+    private var runtime: GeckoRuntime? = null
+    private val _session = MutableStateFlow<BrowserSession?>(null)
+    val session: StateFlow<BrowserSession?> = _session.asStateFlow()
+
+    private var size = FrameSize(1920, 1080)
+
+    /** Opens [text] (a URL, host or search terms), starting the browser if needed. */
+    fun open(text: String) {
+        val uri = UrlInput.toUri(text) ?: return
+        val current = _session.value ?: BrowserSession(context, runtime(), sink, size).also { _session.value = it }
+        current.load(uri)
+    }
+
+    fun close() {
+        stayInForeground.release()
+        _session.value?.close()
+        _session.value = null
+    }
+
+    fun setSize(newSize: FrameSize) {
+        size = newSize
+        _session.value?.resize(newSize)
+    }
+
+    fun sendKey(event: KeyEvent) = _session.value?.sendKey(event)
+
+    fun sendMouse(sample: MouseSample) = _session.value?.sendMouse(sample)
+
+    fun releasePointer() = _session.value?.releasePointer()
+
+    fun requestRedraw() = _session.value?.requestRedraw()
+
+    fun debugSummary(): String = _session.value?.debugSummary() ?: "browser: not open"
+
+    private fun runtime(): GeckoRuntime = runtime ?: GeckoRuntime.create(
+        context,
+        GeckoRuntimeSettings.Builder()
+            // Pages are laid out for a desktop monitor, not the phone's dense screen.
+            .displayDensityOverride(DESKTOP_DENSITY)
+            .consoleOutput(false)
+            .build(),
+    ).also {
+        runtime = it
+        ProcessLifecycleOwner.get().lifecycle.addObserver(stayInForeground)
+    }
+
+    private val stayInForeground = StayInForeground()
+
+    /**
+     * When LinkDesk leaves the phone's screen, GeckoView treats the page as unseen: it lets Android
+     * kill its GPU and media processes and only restarts them once LinkDesk is back, freezing the
+     * page. The monitor still shows it, so while a page is open this cancels Gecko's pause.
+     *
+     * Gecko counts pauses and acts only on the first pause and the last resume, so each extra
+     * resume here is matched by a pause later. Added after GeckoRuntime's own observer, this one
+     * runs before it on pause and after it on resume, so Gecko never sees the background at all.
+     */
+    private inner class StayInForeground : DefaultLifecycleObserver {
+        private var holding = false
+
+        override fun onPause(owner: LifecycleOwner) {
+            if (_session.value != null && !holding) {
+                GeckoThread.onResume()
+                holding = true
+            }
+        }
+
+        override fun onResume(owner: LifecycleOwner) = release()
+
+        fun release() {
+            if (holding) {
+                GeckoThread.onPause()
+                holding = false
+            }
+        }
+    }
+
+    private companion object {
+        const val DESKTOP_DENSITY = 1.0f
+    }
+}

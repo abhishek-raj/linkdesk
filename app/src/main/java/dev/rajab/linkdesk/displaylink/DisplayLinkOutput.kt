@@ -167,7 +167,7 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
             return
         }
         val sendWhole = needsFullFrame.getAndSet(false) || changed == null || changed.size > MAX_CHANGED_REGIONS
-        val regions = if (sendWhole) null else toQuads(changed!!)
+        val regions = if (sendWhole) null else toQuads(changed)
         val status = DisplayLinkStatus.of(DisplayLinkNative.nativeShow(frame, regions, SHOW_TIMEOUT_MS))
         if (status == DisplayLinkStatus.SUCCESS) {
             consecutiveShowFailures.set(0)
