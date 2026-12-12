@@ -2,6 +2,7 @@ package dev.rajab.linkdesk.browser
 
 import android.app.Presentation
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
@@ -9,11 +10,14 @@ import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
+import dev.rajab.linkdesk.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -33,12 +37,21 @@ class BrowserWindow(
     private val browser: BrowserSession,
     private val onOpen: (String) -> Unit,
 ) : Presentation(context, display, android.R.style.Theme_Material_NoActionBar) {
-    private lateinit var back: TextView
-    private lateinit var forward: TextView
-    private lateinit var reload: TextView
+    private lateinit var back: ImageButton
+    private lateinit var forward: ImageButton
+    private lateinit var reload: ImageButton
     private lateinit var address: EditText
     private lateinit var page: GeckoView
+    private lateinit var toolbar: LinearLayout
     private var scope: CoroutineScope? = null
+
+    // F11, as on desktop browsers: hides the toolbar until pressed again.
+    private var toolbarHidden = false
+
+    // For diagnostics: function keys that reached this window and shortcuts handled. Function
+    // keys and shortcuts are not typed text, so recording them reveals nothing typed.
+    private val functionKeysSeen = linkedMapOf<String, Int>()
+    private val shortcutsHandled = linkedMapOf<String, Int>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,9 +60,9 @@ class BrowserWindow(
         // Input arrives only through WindowInput; never take the phone's keyboard focus.
         window?.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
 
-        back = toolbarButton("←") { browser.goBack() }
-        forward = toolbarButton("→") { browser.goForward() }
-        reload = toolbarButton("⟳") { browser.reload() }
+        back = toolbarButton(R.drawable.ic_browser_back) { browser.goBack() }
+        forward = toolbarButton(R.drawable.ic_browser_forward) { browser.goForward() }
+        reload = toolbarButton(R.drawable.ic_browser_reload) { browser.reload() }
         address = EditText(context).apply {
             isSingleLine = true
             inputType = InputType.TYPE_TEXT_VARIATION_URI
@@ -65,7 +78,7 @@ class BrowserWindow(
                 true
             }
         }
-        val toolbar = LinearLayout(context).apply {
+        toolbar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(TOOLBAR_COLOR)
@@ -95,6 +108,7 @@ class BrowserWindow(
         scope = MainScope().apply {
             launch {
                 browser.page.collect { state ->
+                    updateToolbarVisibility()
                     back.isEnabled = state.canGoBack
                     forward.isEnabled = state.canGoForward
                     // Never overwrite what the user is typing.
@@ -112,9 +126,28 @@ class BrowserWindow(
 
     /** Browser shortcuts as on desktop browsers, handled before the page sees the key. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && handleShortcut(event)) return true
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            if (isFunctionKey(event.keyCode)) functionKeysSeen.merge(KeyEvent.keyCodeToString(event.keyCode), 1, Int::plus)
+            if (handleShortcut(event)) {
+                shortcutsHandled.merge(KeyEvent.keyCodeToString(event.keyCode), 1, Int::plus)
+                return true
+            }
+        }
         return super.dispatchKeyEvent(event)
     }
+
+    fun debugSummary(): String {
+        val toolbarState = if (::toolbar.isInitialized) {
+            if (toolbar.visibility == View.VISIBLE) "shown" else "hidden"
+        } else {
+            "not created"
+        }
+        return "window: toolbar $toolbarState (F11 hidden=$toolbarHidden, page fullscreen=" +
+            "${browser.page.value.fullScreen}) | function keys $functionKeysSeen | shortcuts $shortcutsHandled"
+    }
+
+    private fun isFunctionKey(keyCode: Int) =
+        keyCode == KeyEvent.KEYCODE_ESCAPE || keyCode in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12
 
     private fun handleShortcut(event: KeyEvent): Boolean {
         val ctrl = event.isCtrlPressed
@@ -125,6 +158,11 @@ class BrowserWindow(
             alt && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> browser.goBack()
             alt && event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> browser.goForward()
             event.keyCode == KeyEvent.KEYCODE_F5 || (ctrl && event.keyCode == KeyEvent.KEYCODE_R) -> browser.reload()
+            event.keyCode == KeyEvent.KEYCODE_ESCAPE && browser.page.value.fullScreen -> browser.exitFullScreen()
+            event.keyCode == KeyEvent.KEYCODE_F11 -> {
+                toolbarHidden = !toolbarHidden
+                updateToolbarVisibility()
+            }
             event.keyCode == KeyEvent.KEYCODE_ESCAPE && address.hasFocus() -> {
                 address.setText(browser.page.value.url)
                 focusPage()
@@ -134,7 +172,17 @@ class BrowserWindow(
         return true
     }
 
+    /** The page fills the monitor while it shows something fullscreen or after F11. */
+    private fun updateToolbarVisibility() {
+        toolbar.visibility = if (toolbarHidden || browser.page.value.fullScreen) View.GONE else View.VISIBLE
+    }
+
     private fun focusAddress() {
+        if (browser.page.value.fullScreen) browser.exitFullScreen()
+        if (toolbarHidden) {
+            toolbarHidden = false
+            updateToolbarVisibility()
+        }
         address.requestFocus()
         address.selectAll()
     }
@@ -143,11 +191,14 @@ class BrowserWindow(
         page.requestFocus()
     }
 
-    private fun toolbarButton(label: String, onClick: () -> Unit) = TextView(context).apply {
-        text = label
-        gravity = Gravity.CENTER
-        setTextColor(Color.WHITE)
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, BUTTON_TEXT_PX)
+    private fun toolbarButton(icon: Int, onClick: () -> Unit) = ImageButton(context).apply {
+        setImageResource(icon)
+        // Greyed out while there is nowhere to go back or forward to.
+        imageTintList = ColorStateList(
+            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+            intArrayOf(DISABLED_ICON_COLOR, Color.WHITE),
+        )
+        scaleType = ImageView.ScaleType.CENTER
         val ripple = TypedValue()
         context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true)
         setBackgroundResource(ripple.resourceId)
@@ -161,8 +212,8 @@ class BrowserWindow(
         const val TOOLBAR_HEIGHT_PX = 44
         const val TOOLBAR_PADDING_PX = 6
         const val BUTTON_SIZE_PX = 36
-        const val BUTTON_TEXT_PX = 20f
         const val ADDRESS_TEXT_PX = 15f
         val TOOLBAR_COLOR = Color.rgb(0x20, 0x21, 0x24)
+        val DISABLED_ICON_COLOR = Color.rgb(0x6E, 0x6E, 0x73)
     }
 }

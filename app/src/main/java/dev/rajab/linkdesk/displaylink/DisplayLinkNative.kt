@@ -1,6 +1,7 @@
 package dev.rajab.linkdesk.displaylink
 
 import android.graphics.Bitmap
+import androidx.annotation.Keep
 
 /**
  * JNI bindings to DisplayLink Direct (app/src/main/cpp). The native library exists only in
@@ -8,6 +9,23 @@ import android.graphics.Bitmap
  */
 internal object DisplayLinkNative {
     val available: Boolean = runCatching { System.loadLibrary("linkdesk_displaylink") }.isSuccess
+
+    // dlsdk_hotplug_event values.
+    const val HOTPLUG_DEVICE_ARRIVED = 0
+    const val HOTPLUG_DEVICE_REMOVED = 1
+    const val HOTPLUG_DISPLAY_ARRIVED = 2
+    const val HOTPLUG_DISPLAY_REMOVED = 3
+
+    /** Receives the SDK's hotplug events on an SDK thread; must return quickly. */
+    @Volatile
+    var hotplugListener: ((event: Int) -> Unit)? = null
+
+    /** Called from native code for each hotplug event. */
+    @Keep
+    @JvmStatic
+    fun onHotplug(event: Int) {
+        hotplugListener?.invoke(event)
+    }
 
     /** @param home a writable app directory where the SDK keeps its settings. */
     external fun nativeInitialise(home: String): Int
@@ -40,6 +58,9 @@ internal object DisplayLinkNative {
      * Call when frames stop arriving.
      */
     external fun nativeSettle(timeoutMs: Int): Int
+
+    /** What the SDK sees: each device's firmware version and number of monitors. */
+    external fun nativeDescribeDevices(): String?
 
     /** {submitted, unchanged, whole, partial, changed pixels, dropped by the adapter}. */
     external fun nativeFrameStats(): LongArray?

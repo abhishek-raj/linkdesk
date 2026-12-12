@@ -16,7 +16,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.time.Instant
 
 class MainViewModel(private val container: AppContainer) : ViewModel() {
     val settings: StateFlow<ConnectionSettings> = container.settingsRepository.settings
@@ -90,17 +94,39 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     /** Saves the monitor's mode (null: automatic), which switches the monitor if it is on. */
     fun setMonitorMode(mode: DisplayMode?) = container.settingsRepository.save(settings.value.copy(monitorMode = mode))
 
+    /** Saves what the monitor shows to Downloads/LinkDesk; returns the path, or null. */
+    suspend fun saveScreenshot(): String? {
+        val saved = CompletableDeferred<String?>()
+        val onSaved: (String?) -> Unit = { saved.complete(it) }
+        container.captureScreen(onSaved)
+        try {
+            // Only waiting for a frame is limited; saving a large PNG may take longer.
+            val frameTaken = withTimeoutOrNull(FRAME_TIMEOUT_MS) { saved.await() } != null || saved.isCompleted
+            if (!frameTaken && container.cancelScreenCapture(onSaved)) return null
+            return saved.await()
+        } catch (e: CancellationException) {
+            container.cancelScreenCapture(onSaved)
+            throw e
+        }
+    }
+
     suspend fun diagnostics(): String = withContext(Dispatchers.IO) {
         DiagnosticsReport.build(
-            "session=${sessionState.value}\ncapture=${captureActive.value}\n" +
+            "app updated=${Instant.ofEpochMilli(container.installedAt)}\n" +
+                "session=${sessionState.value}\ncapture=${captureActive.value}\n" +
                 "service=${inputServiceConnected.value}\npreview=${container.previewSink.stats.value}\n" +
                 "terminal=${container.sessionManager.debugSummary()}\n" +
                 "outputs=${container.frameSinks.timingSummary()}\n" +
                 "source=${contentSource.value} ${container.browser.debugSummary()}\n" +
                 "displaylink=${displayLinkState.value}\n" +
+                "displaylink adapter: ${container.displayLink.adapterSummary()}\n" +
                 "displaylink frames: ${container.displayLink.frameSummary()}\n" +
                 "processes=${container.processSummary()}\n" +
                 "input log:\n${container.inputLog.dump()}",
         )
+    }
+
+    private companion object {
+        const val FRAME_TIMEOUT_MS = 3_000L
     }
 }

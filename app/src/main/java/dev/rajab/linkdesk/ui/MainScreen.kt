@@ -2,6 +2,7 @@ package dev.rajab.linkdesk.ui
 
 import android.content.ClipData
 import android.view.SurfaceView
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -390,6 +392,7 @@ private fun DisplayLinkSection(
             DisplayLinkState.NoAdapter -> stringResource(R.string.displaylink_no_adapter)
             DisplayLinkState.PermissionNeeded -> stringResource(R.string.displaylink_permission_needed)
             DisplayLinkState.WaitingForMonitor -> stringResource(R.string.displaylink_waiting_for_monitor)
+            DisplayLinkState.AdapterBusy -> stringResource(R.string.displaylink_adapter_busy)
             DisplayLinkState.Stopped -> stringResource(R.string.displaylink_stopped)
             is DisplayLinkState.Active -> stringResource(
                 R.string.displaylink_active,
@@ -402,7 +405,11 @@ private fun DisplayLinkSection(
         Text(
             description,
             style = MaterialTheme.typography.bodySmall,
-            color = if (state is DisplayLinkState.Failed) MaterialTheme.colorScheme.error else Color.Unspecified,
+            color = if (state is DisplayLinkState.Failed || state == DisplayLinkState.AdapterBusy) {
+                MaterialTheme.colorScheme.error
+            } else {
+                Color.Unspecified
+            },
         )
         if (state is DisplayLinkState.Active) {
             MonitorModePicker(state.modes.all, requestedMode, state.mode, onModeChange)
@@ -411,7 +418,7 @@ private fun DisplayLinkSection(
             DisplayLinkState.PermissionNeeded -> OutlinedButton(onClick = onRequestPermission) {
                 Text(stringResource(R.string.action_allow_usb))
             }
-            DisplayLinkState.NoAdapter, is DisplayLinkState.Failed -> OutlinedButton(onClick = onRescan) {
+            DisplayLinkState.NoAdapter, DisplayLinkState.AdapterBusy, is DisplayLinkState.Failed -> OutlinedButton(onClick = onRescan) {
                 Text(stringResource(R.string.action_rescan))
             }
             else -> Unit
@@ -504,7 +511,25 @@ private fun TroubleshootingSection(fullRedraw: Boolean, onFullRedrawChange: (Boo
         }
         Text(stringResource(R.string.full_redraw_hint), style = MaterialTheme.typography.bodySmall)
         DiagnosticsButton(viewModel)
+        ScreenshotButton(viewModel)
     }
+}
+
+@Composable
+private fun ScreenshotButton(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    TextButton(onClick = {
+        scope.launch {
+            val path = viewModel.saveScreenshot()
+            val message = if (path != null) {
+                context.getString(R.string.screenshot_saved, path)
+            } else {
+                context.getString(R.string.screenshot_failed)
+            }
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
+    }) { Text(stringResource(R.string.action_save_screenshot)) }
 }
 
 @Composable

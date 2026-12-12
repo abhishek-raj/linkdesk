@@ -9,12 +9,14 @@
 // changes the shadow, so the adapter transmits while the app prepares the next frame.
 
 #include <android/bitmap.h>
+#include <atomic>
 #include <android/log.h>
 #include <cstdlib>
 #include <cstring>
 #include <dlsdk/dlsdk.h>
 #include <jni.h>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "tile_diff.h"
@@ -30,6 +32,28 @@ bool g_initialised = false;
 dlsdk_display_handle g_display = nullptr;
 bool g_poweredOn = false;
 dlsdk_rect g_size{0, 0};
+
+// Hotplug events go to DisplayLinkNative.onHotplug(event). The callback runs on an SDK thread and
+// must not take g_mutex (SDK calls made under it may wait for the callback), so it only counts
+// removals that may concern the current display. Each display remembers the count from before
+// it was looked up; if the count has moved on, locked functions forget the display without
+// using its handle again. An unrelated removal at worst makes LinkDesk look the display up again.
+JavaVM* g_vm = nullptr;
+jclass g_nativeClass = nullptr;
+jmethodID g_onHotplug = nullptr;
+dlsdk_hotplug_callback_handle g_hotplugHandle = nullptr;
+std::atomic<dlsdk_display_handle> g_currentDisplay{nullptr};
+std::atomic<uint64_t> g_removals{0};
+uint64_t g_removalsBeforeDisplay = 0;
+
+// Must run under g_mutex; the only place g_display changes. `removalsBefore` is g_removals as
+// read before the display was looked up.
+void setDisplayLocked(dlsdk_display_handle display, uint64_t removalsBefore = 0)
+{
+  g_display = display;
+  g_currentDisplay.store(display);
+  g_removalsBeforeDisplay = removalsBefore;
+}
 
 struct Shadow {
   uint8_t* pixels = nullptr;
@@ -131,8 +155,43 @@ dlsdk_display_handle firstDisplay()
   return nullptr;
 }
 
+// Must run under g_mutex before g_display is used.
+void forgetRemovedDisplayLocked()
+{
+  if (g_display == nullptr || g_removals.load() == g_removalsBeforeDisplay) return;
+  // The handle must not be used again, not even to power off or wait; a frame still pending on
+  // it is abandoned with the display.
+  setDisplayLocked(nullptr);
+  g_poweredOn = false;
+  g_showPending = false;
+  g_resendWhole = false;
+  g_shadow.valid = false;
+  g_size = {0, 0};
+}
+
+void onHotplug(dlsdk_hotplug_event_data* data, void*)
+{
+  if (data == nullptr) return;
+  const dlsdk_display_handle current = g_currentDisplay.load();
+  // Removing a device invalidates its displays without a removal event for each. While a display
+  // is being looked up, `current` is still null, so every display removal counts.
+  if (data->event == DLSDK_HOTPLUG_EVENT_DEVICE_REMOVED ||
+      (data->event == DLSDK_HOTPLUG_EVENT_DISPLAY_REMOVED && (current == nullptr || data->display == current))) {
+    g_removals.fetch_add(1);
+  }
+  if (g_vm == nullptr || g_onHotplug == nullptr) return;
+  JNIEnv* env = nullptr;
+  if (g_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK &&
+      g_vm->AttachCurrentThreadAsDaemon(&env, nullptr) != JNI_OK) {
+    return;
+  }
+  env->CallStaticVoidMethod(g_nativeClass, g_onHotplug, static_cast<jint>(data->event));
+  if (env->ExceptionCheck()) env->ExceptionClear();
+}
+
 void releaseDisplayLocked()
 {
+  forgetRemovedDisplayLocked();
   if (g_display != nullptr && g_poweredOn) {
     // The SDK may still be reading the shadow; powering off ends that before it is freed.
     if (g_showPending) dlsdk_display_wait_on_show_for(g_display, 1000);
@@ -141,7 +200,7 @@ void releaseDisplayLocked()
   g_showPending = false;
   g_resendWhole = false;
   freeShadow();
-  g_display = nullptr;
+  setDisplayLocked(nullptr);
   g_poweredOn = false;
   g_size = {0, 0};
 }
@@ -156,6 +215,22 @@ jintArray toIntArray(JNIEnv* env, const std::vector<jint>& values)
 }  // namespace
 
 extern "C" {
+
+JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*)
+{
+  JNIEnv* env = nullptr;
+  if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+  jclass nativeClass = env->FindClass("dev/rajab/linkdesk/displaylink/DisplayLinkNative");
+  if (nativeClass == nullptr) return JNI_ERR;
+  g_nativeClass = static_cast<jclass>(env->NewGlobalRef(nativeClass));
+  g_onHotplug = env->GetStaticMethodID(nativeClass, "onHotplug", "(I)V");
+  if (g_onHotplug == nullptr) {
+    env->ExceptionClear();
+    LOGW("DisplayLinkNative.onHotplug not found; monitors are only found by polling");
+  }
+  g_vm = vm;
+  return JNI_VERSION_1_6;
+}
 
 JNIEXPORT jint JNICALL
 Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeInitialise(JNIEnv* env, jobject, jstring home)
@@ -180,6 +255,10 @@ Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeInitialise(JNIEnv* e
   if (status == DLSDK_SUCCESS) {
     g_initialised = true;
     LOGI("DisplayLink Direct %s initialised", dlsdk_version());
+    if (dlsdk_register_hotplug_callback(onHotplug, nullptr, &g_hotplugHandle) != DLSDK_SUCCESS) {
+      g_hotplugHandle = nullptr;
+      LOGW("Hotplug events unavailable; monitors are only found by polling");
+    }
   } else {
     LOGW("dlsdk_initialise_with_config failed: %d", status);
   }
@@ -218,12 +297,18 @@ Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeFindDisplay(JNIEnv* 
 {
   std::lock_guard<std::mutex> lock(g_mutex);
   if (!g_initialised) return nullptr;
-  if (g_display == nullptr) g_display = firstDisplay();
+  forgetRemovedDisplayLocked();
+  if (g_display == nullptr) {
+    const uint64_t removalsBefore = g_removals.load();
+    setDisplayLocked(firstDisplay(), removalsBefore);
+    // Removed while it was being looked up.
+    forgetRemovedDisplayLocked();
+  }
   if (g_display == nullptr) return nullptr;
 
   dlsdk_display_mode preferred{};
   if (dlsdk_display_preferred_mode(g_display, &preferred) != DLSDK_SUCCESS) {
-    g_display = nullptr;
+    setDisplayLocked(nullptr);
     return nullptr;
   }
   unsigned int count = 0;
@@ -255,6 +340,7 @@ Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativePowerOn(JNIEnv* env,
                                                                      jint height, jint refreshHz)
 {
   std::lock_guard<std::mutex> lock(g_mutex);
+  forgetRemovedDisplayLocked();
   if (!g_initialised || g_display == nullptr) return nullptr;
   if (g_poweredOn) {
     if (g_showPending) dlsdk_display_wait_on_show_for(g_display, 1000);
@@ -275,7 +361,7 @@ Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativePowerOn(JNIEnv* env,
   const dlsdk_status status = dlsdk_display_power_on_with_options(g_display, &options);
   if (status != DLSDK_SUCCESS) {
     LOGW("Power on %dx%d@%d failed: %d", width, height, refreshHz, status);
-    g_display = nullptr;
+    setDisplayLocked(nullptr);
     return nullptr;
   }
   g_poweredOn = true;
@@ -322,6 +408,7 @@ Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeShow(JNIEnv* env, jo
   }
 
   std::lock_guard<std::mutex> lock(g_mutex);
+  forgetRemovedDisplayLocked();
   if (!g_initialised || g_display == nullptr || !g_poweredOn) return DLSDK_UNSUCCESSFUL_NO_MONITOR;
   if (info.width != g_size.width || info.height != g_size.height) return DLSDK_INVALID_ARGS;
 
@@ -400,6 +487,7 @@ Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeSettle(JNIEnv*, jobj
 {
   constexpr int kMaxResends = 3;
   std::lock_guard<std::mutex> lock(g_mutex);
+  forgetRemovedDisplayLocked();
   if (!g_initialised || g_display == nullptr || !g_poweredOn) return DLSDK_UNSUCCESSFUL_NO_MONITOR;
   for (int resend = 0;; ++resend) {
     dlsdk_status status = finishPendingShowLocked(static_cast<uint32_t>(timeoutMs));
@@ -427,6 +515,28 @@ Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeSettle(JNIEnv*, jobj
   }
 }
 
+// What the SDK sees, for diagnostics: each device's firmware version and number of monitors.
+JNIEXPORT jstring JNICALL
+Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeDescribeDevices(JNIEnv* env, jobject)
+{
+  std::lock_guard<std::mutex> lock(g_mutex);
+  if (!g_initialised) return env->NewStringUTF("not initialised");
+  std::string description;
+  for (dlsdk_device_handle device : listHandles<dlsdk_device_handle>(dlsdk_get_devices)) {
+    if (device == nullptr) continue;
+    const char* firmware = dlsdk_device_firmware_version(device);
+    const size_t displays = listHandles<dlsdk_display_handle>(
+        [device](dlsdk_display_handle* out, unsigned int* count) {
+          return dlsdk_device_get_displays(device, out, count);
+        }).size();
+    if (!description.empty()) description += "; ";
+    description += "device firmware ";
+    description += firmware != nullptr ? firmware : "unknown";
+    description += ", monitors " + std::to_string(displays);
+  }
+  return env->NewStringUTF(description.empty() ? "no devices" : description.c_str());
+}
+
 // {submitted, unchanged, whole, partial, changed pixels, dropped by the adapter}
 JNIEXPORT jlongArray JNICALL
 Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeFrameStats(JNIEnv* env, jobject)
@@ -445,6 +555,9 @@ Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeTeardown(JNIEnv*, jo
   std::lock_guard<std::mutex> lock(g_mutex);
   if (!g_initialised) return;
   releaseDisplayLocked();
+  // Blocks until a running callback returns; the callback never takes g_mutex.
+  if (g_hotplugHandle != nullptr) dlsdk_unregister_hotplug_callback(g_hotplugHandle);
+  g_hotplugHandle = nullptr;
   dlsdk_teardown();
   g_initialised = false;
 }

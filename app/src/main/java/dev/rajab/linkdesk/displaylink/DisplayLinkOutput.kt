@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
@@ -29,6 +30,9 @@ sealed interface DisplayLinkState {
     data object PermissionNeeded : DisplayLinkState
     data object WaitingForMonitor : DisplayLinkState
 
+    /** Another app, such as DisplayLink Presenter, holds the adapter; only one app can drive it. */
+    data object AdapterBusy : DisplayLinkState
+
     /** An adapter is connected, but the user stopped sending the terminal to it. */
     data object Stopped : DisplayLinkState
     /** Showing the terminal in [mode]; [modes] describes what the monitor supports. */
@@ -39,10 +43,12 @@ sealed interface DisplayLinkState {
 /**
  * Drives one DisplayLink adapter and its first monitor, and shows terminal frames on it.
  *
- * Adapters come from [UsbManager] (no root needed) and are handed to DisplayLink Direct. While an
- * adapter is attached and no monitor is active, monitors are polled for, so plugging the monitor
- * in later works. SDK lifecycle calls run on a dedicated thread; frames are shown on the caller's
- * thread, serialised with those calls by the native layer.
+ * Adapters come from [UsbManager] (no root needed) and are handed to DisplayLink Direct. Monitors
+ * are found through the SDK's hotplug events, with a few checks after attaching in case an event
+ * is missed, so plugging the monitor in later works. Nothing runs on a timer while idle, except
+ * retrying a busy adapter while LinkDesk is in the foreground. SDK lifecycle calls run on a
+ * dedicated thread; frames are shown on the caller's thread, serialised with those calls by the
+ * native layer.
  */
 class DisplayLinkOutput(private val context: Context) : FrameSink {
     private val _state = MutableStateFlow<DisplayLinkState>(
@@ -83,7 +89,18 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
 
     private class AttachedAdapter(val deviceName: String, val address: UsbAddress, val connection: UsbDeviceConnection)
 
+    // The attached adapter's USB identity, for diagnostics.
+    @Volatile private var adapterDescription: String? = null
+
     private val pollForMonitor = Runnable(::findMonitor)
+
+    // Checks left before relying on hotplug events alone. Confined to the displaylink thread.
+    private var fallbackPolls = 0
+
+    // Whether LinkDesk is in the foreground. Read on the displaylink thread.
+    @Volatile
+    private var foreground = false
+    private val retryBusyAdapter = Runnable(::scan)
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -99,6 +116,7 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
     /** Starts watching for adapters. Does nothing in builds without the SDK. */
     fun start() {
         if (!DisplayLinkNative.available) return
+        DisplayLinkNative.hotplugListener = { event -> handler.post { onHotplug(event) } }
         context.registerReceiver(receiver, IntentFilter(permissionAction), Context.RECEIVER_NOT_EXPORTED)
         context.registerReceiver(
             receiver,
@@ -114,6 +132,31 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
     /** Looks for an adapter again, e.g. after it was plugged in or permission was granted. */
     fun rescan() {
         if (DisplayLinkNative.available) handler.post(::scan)
+    }
+
+    /**
+     * Checks again for a free adapter and a monitor. Called when something may have changed
+     * that sends no event, e.g. LinkDesk came to the front or started showing content.
+     */
+    fun recheck() {
+        if (!DisplayLinkNative.available) return
+        handler.post {
+            when {
+                attached == null -> scan()
+                showing == null && _enabled.value -> waitForMonitor(delayMs = 0)
+            }
+        }
+    }
+
+    /** While LinkDesk is in the foreground, a busy adapter is retried every few seconds. */
+    fun setForeground(inForeground: Boolean) {
+        if (!DisplayLinkNative.available) return
+        foreground = inForeground
+        if (inForeground) {
+            recheck()
+        } else {
+            handler.removeCallbacks(retryBusyAdapter)
+        }
     }
 
     /** Shows Android's USB permission dialog for the connected adapter. */
@@ -217,6 +260,13 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
         }
     }
 
+    /** The attached adapter as USB reports it, and the devices and monitors the SDK sees. */
+    fun adapterSummary(): String {
+        if (!DisplayLinkNative.available) return "not in build"
+        val usb = adapterDescription ?: return "no adapter attached"
+        return "usb $usb | sdk: ${DisplayLinkNative.nativeDescribeDevices()}"
+    }
+
     /** How much of each frame was sent: unchanged frames are skipped, others sent in parts or whole. */
     fun frameSummary(): String {
         if (!DisplayLinkNative.available) return "not in build"
@@ -229,6 +279,7 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
     }
 
     private fun scan() {
+        handler.removeCallbacks(retryBusyAdapter)
         if (attached != null) return
         val device = findAdapter()
         when {
@@ -243,6 +294,12 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
         val address = UsbAddress.fromDeviceName(device.deviceName)
             ?: return fail("Unexpected USB device name ${device.deviceName}")
         val connection = usbManager.openDevice(device) ?: return fail("Could not open the DisplayLink adapter")
+        if (claimedByAnotherApp(device, connection)) {
+            connection.close()
+            setState(DisplayLinkState.AdapterBusy)
+            if (foreground) handler.postDelayed(retryBusyAdapter, BUSY_RETRY_MS)
+            return
+        }
         val status = DisplayLinkStatus.of(
             DisplayLinkNative.nativeAttach(connection.fileDescriptor, address.busNumber, address.deviceAddress),
         )
@@ -251,12 +308,46 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
             return fail("The DisplayLink SDK rejected the adapter ($status)")
         }
         attached = AttachedAdapter(device.deviceName, address, connection)
+        adapterDescription = "%04x:%04x %s %s".format(
+            device.vendorId, device.productId, device.manufacturerName.orEmpty(), device.productName.orEmpty(),
+        ).trim()
         // Enumeration of the adapter and its monitors finishes asynchronously.
         if (_enabled.value) waitForMonitor(FIRST_POLL_DELAY_MS) else setState(DisplayLinkState.Stopped)
     }
 
+    /**
+     * Only one app at a time can claim the adapter's DisplayLink interface, so a refused claim
+     * means another app, such as DisplayLink Presenter, is driving it. The claim is released at
+     * once; other interfaces, such as HDMI audio, may be held by Android itself and are skipped.
+     */
+    private fun claimedByAnotherApp(device: UsbDevice, connection: UsbDeviceConnection): Boolean {
+        for (index in 0 until device.interfaceCount) {
+            val usbInterface = device.getInterface(index)
+            if (usbInterface.interfaceClass != UsbConstants.USB_CLASS_VENDOR_SPEC) continue
+            if (!connection.claimInterface(usbInterface, false)) return true
+            connection.releaseInterface(usbInterface)
+        }
+        return false
+    }
+
+    private fun onHotplug(event: Int) {
+        when (event) {
+            DisplayLinkNative.HOTPLUG_DEVICE_ARRIVED, DisplayLinkNative.HOTPLUG_DISPLAY_ARRIVED -> {
+                // A monitor that was just plugged in may need a moment before it can be powered on.
+                fallbackPolls = MAX_FALLBACK_POLLS
+                findMonitor()
+            }
+            DisplayLinkNative.HOTPLUG_DEVICE_REMOVED, DisplayLinkNative.HOTPLUG_DISPLAY_REMOVED -> {
+                if (showing == null) return
+                showing = null
+                onMonitorLost()
+            }
+        }
+    }
+
     private fun waitForMonitor(delayMs: Long) {
         setState(DisplayLinkState.WaitingForMonitor)
+        fallbackPolls = MAX_FALLBACK_POLLS
         handler.removeCallbacks(pollForMonitor)
         handler.postDelayed(pollForMonitor, delayMs)
     }
@@ -274,21 +365,30 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
         if (attached == null || showing != null || !_enabled.value) return
         val modes = DisplayLinkNative.nativeFindDisplay()?.let(DisplayModes::parse)
         if (modes == null) {
-            handler.postDelayed(pollForMonitor, POLL_INTERVAL_MS)
+            pollAgainSoon()
             return
         }
         val mode = modes.choose(requestedMode)
         val size = DisplayLinkNative.nativePowerOn(mode.width, mode.height, mode.refreshHz)
         if (size == null || size.size != 2) {
-            handler.postDelayed(pollForMonitor, POLL_INTERVAL_MS)
+            pollAgainSoon()
             return
         }
+        handler.removeCallbacks(pollForMonitor)
         val active = mode.copy(width = size[0], height = size[1])
         consecutiveShowFailures.set(0)
         needsFullFrame.set(true)
         showing = active
         setState(DisplayLinkState.Active(active, modes))
         _activeSize.value = FrameSize(active.width, active.height)
+    }
+
+    // A few checks in case a hotplug event was missed; after that, only events and rechecks.
+    private fun pollAgainSoon() {
+        if (fallbackPolls <= 0) return
+        fallbackPolls--
+        handler.removeCallbacks(pollForMonitor)
+        handler.postDelayed(pollForMonitor, POLL_INTERVAL_MS)
     }
 
     private fun onMonitorLost() {
@@ -307,6 +407,7 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
         DisplayLinkNative.nativeDetach(adapter.address.busNumber, adapter.address.deviceAddress)
         adapter.connection.close()
         attached = null
+        adapterDescription = null
         scan()
     }
 
@@ -341,5 +442,7 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
 
         const val FIRST_POLL_DELAY_MS = 300L
         const val POLL_INTERVAL_MS = 1_000L
+        const val MAX_FALLBACK_POLLS = 5
+        const val BUSY_RETRY_MS = 5_000L
     }
 }

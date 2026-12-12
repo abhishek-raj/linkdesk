@@ -30,8 +30,10 @@ object DiagnosticsReport {
         // pick the last lines of the whole device log before filtering, often leaving nothing.
         val process = ProcessBuilder(
             // Warnings and errors only; the info level is flooded by SurfaceView updates.
-            // GeckoRuntime's debug level shows when GeckoView pauses for the background.
-            "logcat", "-d", "-v", "time", "GeckoRuntime:D", "*:W",
+            // GeckoRuntime's debug level shows when GeckoView pauses for the background, and
+            // the DisplayLink SDK, our bridge to it and libusb explain adapter problems.
+            "logcat", "-d", "-v", "time", "GeckoRuntime:D", "DisplayLink-Direct:V", "LinkDeskDisplayLink:V",
+            "libusb:V", "*:W",
         ).redirectErrorStream(true).start()
         val lines = process.inputStream.bufferedReader().use { it.readLines() }
         process.waitFor(LOGCAT_TIMEOUT_SECONDS, TimeUnit.SECONDS)

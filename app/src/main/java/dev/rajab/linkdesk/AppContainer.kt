@@ -2,9 +2,13 @@ package dev.rajab.linkdesk
 
 import android.app.ActivityManager
 import android.content.Context
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import dev.rajab.linkdesk.browser.BrowserController
 import dev.rajab.linkdesk.diagnostics.EventLog
 import dev.rajab.linkdesk.display.CompositeFrameSink
+import dev.rajab.linkdesk.display.ScreenshotSink
 import dev.rajab.linkdesk.display.ContentSource
 import dev.rajab.linkdesk.display.SourceSwitch
 import dev.rajab.linkdesk.display.SurfacePreviewSink
@@ -46,7 +50,11 @@ class AppContainer(context: Context) {
 
     val displayLink = DisplayLinkOutput(context)
 
-    val frameSinks = CompositeFrameSink(listOf("preview" to previewSink, "displaylink" to displayLink))
+    private val screenshotSink = ScreenshotSink(context)
+
+    val frameSinks = CompositeFrameSink(
+        listOf("preview" to previewSink, "displaylink" to displayLink, "screenshot" to screenshotSink),
+    )
 
     /** What the monitor and preview show: the terminal or the browser. */
     val sourceSwitch = SourceSwitch(frameSinks)
@@ -107,10 +115,36 @@ class AppContainer(context: Context) {
                 .distinctUntilChanged()
                 .collect(sessionManager::setFullRedraw)
         }
+        appScope.launch {
+            // Starting a terminal session or a page is a moment to look for a monitor again.
+            combine(sessionManager.state, browser.session) { session, page ->
+                session is SessionState.Connected || page != null
+            }.distinctUntilChanged().collect { showingContent -> if (showingContent) displayLink.recheck() }
+        }
         displayLink.start()
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+            object : DefaultLifecycleObserver {
+                override fun onStart(owner: LifecycleOwner) = displayLink.setForeground(true)
+
+                override fun onStop(owner: LifecycleOwner) = displayLink.setForeground(false)
+            },
+        )
     }
 
     private val activityManager = context.getSystemService(ActivityManager::class.java)
+
+    private val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+
+    /** When this build was installed, to tell which build a diagnostics report comes from. */
+    val installedAt: Long get() = packageInfo.lastUpdateTime
+
+    /** Saves what the monitor currently shows; see [ScreenshotSink]. */
+    fun captureScreen(onSaved: (String?) -> Unit) {
+        screenshotSink.captureNext(onSaved)
+        redrawActiveSource()
+    }
+
+    fun cancelScreenCapture(onSaved: (String?) -> Unit): Boolean = screenshotSink.cancel(onSaved)
 
     /** This app's processes (GeckoView adds its own) and how important Android considers each. */
     fun processSummary(): String = activityManager.runningAppProcesses.orEmpty()

@@ -21,6 +21,9 @@
     <string name="action_disconnect">Disconnect</string>
     <string name="action_forget_host_key">Forget saved host key</string>
     <string name="action_copy_key">Copy key</string>
+    <string name="action_save_screenshot">Save a screenshot of the monitor</string>
+    <string name="screenshot_saved">Saved to %1$s</string>
+    <string name="screenshot_failed">Nothing to save: the monitor shows no picture.</string>
     <string name="action_copy_diagnostics">Copy diagnostics</string>
     <string name="troubleshooting_title">Troubleshooting</string>
     <string name="full_redraw_switch">Redraw the whole screen every frame</string>
@@ -46,6 +49,7 @@
     <string name="monitor_mode_auto_item">Auto (native, at most 2560 × 1440)</string>
     <string name="displaylink_stopped">Stopped. The adapter stays connected; switch on to resume.</string>
     <string name="displaylink_waiting_for_monitor">Adapter ready. Waiting for a monitor…</string>
+    <string name="displaylink_adapter_busy">Another app, such as DisplayLink Presenter, is using the adapter, and only one app can drive it. Close that app (for Presenter: Settings › Apps › DisplayLink Presenter › Force stop). LinkDesk connects once the adapter is free while LinkDesk is open, or when you come back to it.</string>
     <string name="displaylink_active">Showing the terminal at %1$d×%2$d, %3$d Hz.</string>
     <string name="action_allow_usb">Allow USB access</string>
     <string name="action_rescan">Check again</string>

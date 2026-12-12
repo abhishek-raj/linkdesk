@@ -68,7 +68,7 @@ class BrowserController(private val context: Context, private val sink: FrameSin
     fun debugSummary(): String {
         val page = _session.value ?: return "browser: not open"
         val keys = input?.let { "keys=${it.keysDelivered} handled=${it.keysHandled}" }
-        return "browser: ${screen?.debugSummary()} | $keys | page=${page.page.value}"
+        return "browser: ${screen?.debugSummary()} | $keys | ${window?.debugSummary()} | page=${page.page.value}"
     }
 
     private fun start(): BrowserSession {

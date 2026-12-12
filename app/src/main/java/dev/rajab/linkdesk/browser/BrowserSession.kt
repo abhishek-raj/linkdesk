@@ -16,6 +16,8 @@ data class PageState(
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
     val crashed: Boolean = false,
+    /** The page shows an element fullscreen, e.g. a video. */
+    val fullScreen: Boolean = false,
 )
 
 /**
@@ -43,6 +45,9 @@ class BrowserSession(runtime: GeckoRuntime) : Closeable {
             override fun onCrash(session: GeckoSession) = _page.update { it.copy(crashed = true, loading = false) }
 
             override fun onKill(session: GeckoSession) = _page.update { it.copy(crashed = true, loading = false) }
+
+            override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) =
+                _page.update { it.copy(fullScreen = fullScreen) }
         }
         session.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) = _page.update { it.copy(loading = true) }
@@ -77,6 +82,8 @@ class BrowserSession(runtime: GeckoRuntime) : Closeable {
     fun goForward() = session.goForward()
 
     fun reload() = session.reload()
+
+    fun exitFullScreen() = session.exitFullScreen()
 
     override fun close() = session.close()
 }

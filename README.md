@@ -75,7 +75,8 @@ and the bundled libusb is LGPL-2.1.
 8. To browse instead, type an address under **Browser** and tap **Go**. The monitor shows
    a browser window (toolbar and page) that the captured keyboard and mouse control;
    **Terminal** and **Browser** switch what the monitor shows. Desktop shortcuts work:
-   Ctrl+L, Alt+←/→, F5. The browser is experimental.
+   Ctrl+L, Alt+←/→, F5, and F11 to hide the toolbar. Pages can go fullscreen (videos, for
+   example); Esc leaves fullscreen. The browser is experimental.
 
 ## How it works
 
@@ -127,7 +128,9 @@ Design notes:
   not wait for the monitor after submitting a frame, only before changing the copy for the
   next one. The phone preview shows at most 20 frames per second.
 - **DisplayLink:** adapters are opened through `UsbManager` and handed to the SDK, so no
-  root is needed. Frames are Android `ARGB_8888` bitmaps sent as the SDK's `XBGR` format.
+  root is needed. Monitors are found through the SDK's hotplug events; nothing runs on a timer
+  while LinkDesk is idle. Before attaching, LinkDesk briefly claims the adapter's DisplayLink
+  interface to detect another app (such as DisplayLink Presenter) already driving it. Frames are Android `ARGB_8888` bitmaps sent as the SDK's `XBGR` format.
   Small libc interposers (adapted from the SDK's MIT-licensed Android sample) keep libusb
   away from operations that SELinux denies to apps. Adapter firmware is never updated.
 - **Browser:** the browser window is an ordinary Android window (a `Presentation`) on a
@@ -253,8 +256,13 @@ key and `authorized_keys`, so your `~/.ssh` is never touched.
 The line under the preview counts frames rendered, shown and dropped. **Copy diagnostics**
 copies the session state, per-stage timings (mouse queueing, drawing, each output), the
 app's thread stacks, terminal counters and its recent warnings, for when there is no adb
-to read logs. If the monitor shows leftover text or cursor trails, turn on
+to read logs. **Save a screenshot of the monitor** writes exactly what is sent to the monitor
+to Downloads/LinkDesk. If the monitor shows leftover text or cursor trails, turn on
 **Redraw the whole screen every frame**.
+
+Only one app can drive a DisplayLink adapter. If LinkDesk says another app is using it, close
+that app; for DisplayLink Presenter, use **Settings › Apps › DisplayLink Presenter › Force stop**
+and clear its **Open by default** setting so it does not take the adapter when it is plugged in.
 
 ## Known limitations
 
