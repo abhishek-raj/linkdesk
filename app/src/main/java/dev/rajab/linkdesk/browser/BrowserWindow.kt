@@ -3,9 +3,9 @@ package dev.rajab.linkdesk.browser
 import android.app.Presentation
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
@@ -14,9 +14,11 @@ import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageButton
-import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import dev.rajab.linkdesk.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
@@ -25,9 +27,11 @@ import kotlinx.coroutines.launch
 import org.mozilla.geckoview.GeckoView
 
 /**
- * The browser as shown on the monitor: a toolbar above the page. It is a window on LinkDesk's
- * virtual screen, so Android lays it out, draws it and routes the injected mouse and keyboard
- * to whichever of its views is under the pointer or focused.
+ * The browser as shown on the monitor: a toolbar and find bar above the page, and a layer on
+ * top for the page's dialogs. It is a window on LinkDesk's virtual screen, so Android lays it
+ * out, draws it and routes the injected mouse and keyboard to whichever of its views is under
+ * the pointer or focused. Dialogs must be views inside this window, not separate windows, or
+ * the injected input would not reach them.
  *
  * Threading: main thread.
  */
@@ -39,10 +43,18 @@ class BrowserWindow(
 ) : Presentation(context, display, android.R.style.Theme_Material_NoActionBar) {
     private lateinit var back: ImageButton
     private lateinit var forward: ImageButton
-    private lateinit var reload: ImageButton
     private lateinit var address: EditText
     private lateinit var page: GeckoView
+
+    // The toolbar row and the loading bar under it; hidden together in fullscreen.
     private lateinit var toolbar: LinearLayout
+    private lateinit var title: TextView
+    private lateinit var progress: ProgressBar
+    private lateinit var findBar: FindBar
+
+    // Where the page's dialogs are shown, above the page.
+    private lateinit var dialogLayer: FrameLayout
+    private lateinit var prompts: PromptHost
     private var scope: CoroutineScope? = null
 
     // F11, as on desktop browsers: hides the toolbar until pressed again.
@@ -60,16 +72,16 @@ class BrowserWindow(
         // Input arrives only through WindowInput; never take the phone's keyboard focus.
         window?.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
 
-        back = toolbarButton(R.drawable.ic_browser_back) { browser.goBack() }
-        forward = toolbarButton(R.drawable.ic_browser_forward) { browser.goForward() }
-        reload = toolbarButton(R.drawable.ic_browser_reload) { browser.reload() }
+        back = iconButton(context, R.drawable.ic_browser_back) { browser.goBack() }
+        forward = iconButton(context, R.drawable.ic_browser_forward) { browser.goForward() }
+        val reload = iconButton(context, R.drawable.ic_browser_reload) { browser.reload() }
         address = EditText(context).apply {
             isSingleLine = true
             inputType = InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
             setSelectAllOnFocus(true)
             showSoftInputOnFocus = false
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, ADDRESS_TEXT_PX)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, BrowserStyle.TEXT_PX)
             setOnEditorActionListener { _, _, event ->
                 if (event == null || event.action == KeyEvent.ACTION_DOWN) {
                     onOpen(text.toString())
@@ -78,28 +90,58 @@ class BrowserWindow(
                 true
             }
         }
-        toolbar = LinearLayout(context).apply {
+        title = TextView(context).apply {
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            maxWidth = TITLE_MAX_WIDTH_PX
+            setTextColor(BrowserStyle.SECONDARY_TEXT_COLOR)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, BrowserStyle.SMALL_TEXT_PX)
+            setPadding(BrowserStyle.BAR_PADDING_PX * 2, 0, BrowserStyle.BAR_PADDING_PX, 0)
+        }
+        val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(TOOLBAR_COLOR)
-            setPadding(TOOLBAR_PADDING_PX, 0, TOOLBAR_PADDING_PX, 0)
+            setPadding(BrowserStyle.BAR_PADDING_PX, 0, BrowserStyle.BAR_PADDING_PX, 0)
             addView(back)
             addView(forward)
             addView(reload)
             addView(address, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(title)
         }
+        progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progressTintList = ColorStateList.valueOf(BrowserStyle.ACCENT_COLOR)
+            progressBackgroundTintList = ColorStateList.valueOf(BrowserStyle.BAR_COLOR)
+            // Invisible rather than gone, so the page does not move when loading starts or ends.
+            visibility = View.INVISIBLE
+        }
+        toolbar = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(BrowserStyle.BAR_COLOR)
+            addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, BrowserStyle.BAR_HEIGHT_PX))
+            addView(progress, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, PROGRESS_HEIGHT_PX))
+        }
+        findBar = FindBar(context, browser.session.finder, onClosed = ::focusPage)
         page = GeckoView(context).apply {
             isFocusable = true
             isFocusableInTouchMode = true
             setSession(browser.session)
         }
+        dialogLayer = FrameLayout(context).apply { visibility = View.GONE }
+        val column = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(toolbar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(findBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, BrowserStyle.BAR_HEIGHT_PX))
+            addView(page, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
         setContentView(
-            LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(toolbar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, TOOLBAR_HEIGHT_PX))
-                addView(page, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            FrameLayout(context).apply {
+                addView(column)
+                addView(dialogLayer)
             },
         )
+        prompts = PromptHost(context, dialogLayer, currentUrl = { browser.page.value.url }, onClosed = ::focusPage)
+        browser.session.promptDelegate = prompts
         focusPage()
     }
 
@@ -109,6 +151,9 @@ class BrowserWindow(
             launch {
                 browser.page.collect { state ->
                     updateToolbarVisibility()
+                    title.text = state.title
+                    progress.visibility = if (state.loading) View.VISIBLE else View.INVISIBLE
+                    progress.progress = state.progress
                     back.isEnabled = state.canGoBack
                     forward.isEnabled = state.canGoForward
                     // Never overwrite what the user is typing.
@@ -121,11 +166,17 @@ class BrowserWindow(
     override fun onStop() {
         scope?.cancel()
         scope = null
+        if (browser.session.promptDelegate === prompts) browser.session.promptDelegate = null
         super.onStop()
     }
 
     /** Browser shortcuts as on desktop browsers, handled before the page sees the key. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // An open dialog takes the keyboard; shortcuts and the page wait until it closes.
+        if (::prompts.isInitialized) {
+            if (prompts.swallowsRelease(event)) return true
+            if (prompts.isShowing) return prompts.onKey(event) || super.dispatchKeyEvent(event)
+        }
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (isFunctionKey(event.keyCode)) functionKeysSeen.merge(KeyEvent.keyCodeToString(event.keyCode), 1, Int::plus)
             if (handleShortcut(event)) {
@@ -146,26 +197,36 @@ class BrowserWindow(
             "${browser.page.value.fullScreen}) | function keys $functionKeysSeen | shortcuts $shortcutsHandled"
     }
 
+    /** Gives keyboard focus back to the page, e.g. after a dialog closes. */
+    fun focusPage() {
+        page.requestFocus()
+    }
+
     private fun isFunctionKey(keyCode: Int) =
         keyCode == KeyEvent.KEYCODE_ESCAPE || keyCode in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12
 
     private fun handleShortcut(event: KeyEvent): Boolean {
         val ctrl = event.isCtrlPressed
         val alt = event.isAltPressed
+        val key = event.keyCode
         when {
-            (ctrl && event.keyCode == KeyEvent.KEYCODE_L) || (alt && event.keyCode == KeyEvent.KEYCODE_D) ||
-                event.keyCode == KeyEvent.KEYCODE_F6 -> focusAddress()
-            alt && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> browser.goBack()
-            alt && event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> browser.goForward()
-            event.keyCode == KeyEvent.KEYCODE_F5 || (ctrl && event.keyCode == KeyEvent.KEYCODE_R) -> browser.reload()
-            event.keyCode == KeyEvent.KEYCODE_ESCAPE && browser.page.value.fullScreen -> browser.exitFullScreen()
-            event.keyCode == KeyEvent.KEYCODE_F11 -> {
-                toolbarHidden = !toolbarHidden
-                updateToolbarVisibility()
-            }
-            event.keyCode == KeyEvent.KEYCODE_ESCAPE && address.hasFocus() -> {
+            (ctrl && key == KeyEvent.KEYCODE_L) || (alt && key == KeyEvent.KEYCODE_D) || key == KeyEvent.KEYCODE_F6 ->
+                focusAddress()
+            alt && key == KeyEvent.KEYCODE_DPAD_LEFT -> browser.goBack()
+            alt && key == KeyEvent.KEYCODE_DPAD_RIGHT -> browser.goForward()
+            key == KeyEvent.KEYCODE_F5 || (ctrl && key == KeyEvent.KEYCODE_R) -> browser.reload()
+            ctrl && key == KeyEvent.KEYCODE_F -> findBar.open()
+            key == KeyEvent.KEYCODE_F3 || (ctrl && key == KeyEvent.KEYCODE_G) ->
+                findBar.findNext(backwards = event.isShiftPressed)
+            key == KeyEvent.KEYCODE_ESCAPE && findBar.isOpen -> findBar.close()
+            key == KeyEvent.KEYCODE_ESCAPE && browser.page.value.fullScreen -> browser.exitFullScreen()
+            key == KeyEvent.KEYCODE_ESCAPE && address.hasFocus() -> {
                 address.setText(browser.page.value.url)
                 focusPage()
+            }
+            key == KeyEvent.KEYCODE_F11 -> {
+                toolbarHidden = !toolbarHidden
+                updateToolbarVisibility()
             }
             else -> return false
         }
@@ -187,33 +248,8 @@ class BrowserWindow(
         address.selectAll()
     }
 
-    private fun focusPage() {
-        page.requestFocus()
-    }
-
-    private fun toolbarButton(icon: Int, onClick: () -> Unit) = ImageButton(context).apply {
-        setImageResource(icon)
-        // Greyed out while there is nowhere to go back or forward to.
-        imageTintList = ColorStateList(
-            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-            intArrayOf(DISABLED_ICON_COLOR, Color.WHITE),
-        )
-        scaleType = ImageView.ScaleType.CENTER
-        val ripple = TypedValue()
-        context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true)
-        setBackgroundResource(ripple.resourceId)
-        layoutParams = LinearLayout.LayoutParams(BUTTON_SIZE_PX, BUTTON_SIZE_PX)
-        setOnClickListener { onClick() }
-        // Keyboard focus stays on the page or the address bar.
-        isFocusable = false
-    }
-
     private companion object {
-        const val TOOLBAR_HEIGHT_PX = 44
-        const val TOOLBAR_PADDING_PX = 6
-        const val BUTTON_SIZE_PX = 36
-        const val ADDRESS_TEXT_PX = 15f
-        val TOOLBAR_COLOR = Color.rgb(0x20, 0x21, 0x24)
-        val DISABLED_ICON_COLOR = Color.rgb(0x6E, 0x6E, 0x73)
+        const val TITLE_MAX_WIDTH_PX = 360
+        const val PROGRESS_HEIGHT_PX = 3
     }
 }

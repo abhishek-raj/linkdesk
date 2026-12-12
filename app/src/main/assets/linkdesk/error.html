@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<!--
+  LinkDesk's error page, shown by GeckoView when a page fails to load (see ErrorPages.kt).
+  The failed address comes from this page's own query string and is only ever inserted as text.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark light">
+<title>Problem loading page</title>
+<style>
+  :root { color-scheme: dark light; }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; display: flex; justify-content: center; }
+  main { max-width: 640px; padding: 12vh 32px 32px; }
+  h1 { font-size: 26px; font-weight: 600; margin: 0 0 12px; }
+  p { margin: 0 0 12px; opacity: 0.85; }
+  #address { font-family: monospace; overflow-wrap: anywhere; opacity: 0.7; }
+  .buttons { margin-top: 24px; display: flex; gap: 12px; flex-wrap: wrap; }
+  button { font: inherit; padding: 8px 18px; border-radius: 6px; border: 1px solid #5f6368;
+           background: transparent; color: inherit; cursor: pointer; }
+  button.primary { background: #8ab4f8; border-color: #8ab4f8; color: #202124; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title"></h1>
+  <p id="message"></p>
+  <p id="address"></p>
+  <div class="buttons">
+    <button id="continue" class="primary" hidden>Continue to HTTP site</button>
+    <button id="retry" class="primary" hidden>Try again</button>
+    <button id="back">Go back</button>
+  </div>
+</main>
+<script>
+  const texts = {
+    https_only: ["Secure site not available",
+      "This site doesn't support HTTPS, so LinkDesk didn't load it. Continuing loads it over an " +
+      "unencrypted connection, which others on the network can read or change."],
+    not_found: ["Can't find this site", "Check the address for typing errors."],
+    offline: ["You're offline", "Check the phone's network connection, then try again."],
+    connection: ["Unable to connect", "The site may be down or unreachable from this network."],
+    security: ["Secure connection failed",
+      "The site's identity or connection could not be verified, so LinkDesk didn't load it."],
+    blocked: ["Dangerous site blocked",
+      "This site is reported as deceptive or harmful and was not loaded."],
+    unknown: ["Can't load this page", "Something went wrong while loading this page."],
+  };
+  // An error page takes the failed site's address as its location; its own address, with the
+  // parameters, is the document URI.
+  const params = new URL(document.documentURI).searchParams;
+  const kind = texts[params.get("kind")] ? params.get("kind") : "unknown";
+  const url = params.get("url") || "";
+  document.getElementById("title").textContent = texts[kind][0];
+  document.getElementById("message").textContent = texts[kind][1];
+  document.getElementById("address").textContent = url;
+
+  // No way past certificate errors or blocked sites; that is deliberate.
+  const retryable = ["not_found", "offline", "connection", "unknown"].includes(kind);
+  const proceed = document.getElementById("continue");
+  const retry = document.getElementById("retry");
+  proceed.hidden = kind !== "https_only";
+  retry.hidden = !retryable;
+  // Provided by GeckoView to error pages: reloads the site over HTTP this once.
+  proceed.addEventListener("click", () => document.reloadWithHttpsOnlyException());
+  retry.addEventListener("click", () => { if (url) location.href = url; else location.reload(); });
+  document.getElementById("back").addEventListener("click", () => history.back());
+</script>
+</body>
+</html>

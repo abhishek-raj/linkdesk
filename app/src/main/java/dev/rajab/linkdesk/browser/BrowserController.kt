@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.mozilla.gecko.GeckoThread
+import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
 
@@ -59,6 +60,10 @@ class BrowserController(private val context: Context, private val sink: FrameSin
 
     fun sendKey(event: KeyEvent) = input?.onKey(event)
 
+    fun goBack() = _session.value?.goBack()
+
+    fun goForward() = _session.value?.goForward()
+
     fun sendMouse(sample: MouseSample) = input?.onMouse(sample)
 
     fun releasePointer() = input?.release()
@@ -87,6 +92,22 @@ class BrowserController(private val context: Context, private val sink: FrameSin
         context,
         DesktopProfile.apply(GeckoRuntimeSettings.Builder(), context.filesDir, size)
             .consoleOutput(false)
+            // Each site in its own content process (site isolation), as in desktop Firefox.
+            .fissionEnabled(true)
+            // Plain HTTP pages are upgraded to HTTPS; an error page offers to continue without.
+            .allowInsecureConnections(GeckoRuntimeSettings.HTTPS_ONLY)
+            .contentBlocking(
+                ContentBlocking.Settings.Builder()
+                    // Firefox's "Standard" protection, plus cryptominers and fingerprinters.
+                    .antiTracking(
+                        ContentBlocking.AntiTracking.DEFAULT or ContentBlocking.AntiTracking.CRYPTOMINING or
+                            ContentBlocking.AntiTracking.FINGERPRINTING,
+                    )
+                    .enhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.DEFAULT)
+                    .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
+                    .safeBrowsing(ContentBlocking.SafeBrowsing.DEFAULT)
+                    .build(),
+            )
             .build(),
     ).also {
         runtime = it

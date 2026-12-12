@@ -75,8 +75,10 @@ and the bundled libusb is LGPL-2.1.
 8. To browse instead, type an address under **Browser** and tap **Go**. The monitor shows
    a browser window (toolbar and page) that the captured keyboard and mouse control;
    **Terminal** and **Browser** switch what the monitor shows. Desktop shortcuts work:
-   Ctrl+L, Alt+←/→, F5, and F11 to hide the toolbar. Pages can go fullscreen (videos, for
-   example); Esc leaves fullscreen. The browser is experimental.
+   Ctrl+L, Alt+←/→ (or the mouse's back and forward buttons), F5, Ctrl+F and F3 to find in
+   the page, and F11 to hide the toolbar. Pages can go fullscreen (videos, for example); Esc
+   leaves fullscreen. Dropdowns and page dialogs open on the monitor. The browser is
+   experimental.
 
 ## How it works
 
@@ -166,16 +168,23 @@ monitor as a desktop screen: pointer capabilities (`ui.primaryPointerCapabilitie
 size, and mobile auto-zoom off. None of them relaxes a security check. They are written to a
 file in app-private storage that GeckoView reads at startup; nothing else is read from it.
 
-**Safe defaults today.** LinkDesk installs no permission or prompt handler yet, and GeckoView
-then refuses every site permission request (camera, microphone, location, notifications) and
-dismisses page dialogs. The app does not request Android camera, microphone or location
-permissions at all. There are no extensions, downloads or file uploads yet.
+**Settings.** Each site runs in its own content process (site isolation, `fissionEnabled`).
+Plain HTTP pages are upgraded to HTTPS (`allowInsecureConnections`), with an error page that
+offers to continue without. Tracking protection blocks ads, analytics, social trackers,
+cryptominers and fingerprinters, third-party cookies are isolated per site (Total Cookie
+Protection), and Safe Browsing's malware and phishing lists are on.
+
+**Safe defaults today.** LinkDesk installs no permission handler yet, and GeckoView then
+refuses every site permission request (camera, microphone, location, notifications). The app
+does not request Android camera, microphone or location permissions at all. Page dialogs
+(alerts, confirmations, prompts) name the site that opened them, so a page cannot pass one off
+as the browser's own. File and date pickers, extensions and downloads are not supported yet.
 
 **To do before a public release:**
 
-- Turn on site isolation (`fissionEnabled`), HTTPS-only mode (`allowInsecureConnections`)
-  and tracking protection, and confirm Safe Browsing's providers are configured.
-- Permission and dialog prompts that always name the requesting site, with deny as default.
+- Confirm that Safe Browsing's providers are configured in Mozilla's GeckoView builds, so its
+  lists actually update.
+- Permission prompts that always name the requesting site, with deny as default.
 - Show the page's real URL in the address bar at all times (no spoofing through titles or
   pushState), and block or confirm links that try to open other apps (`intent://` and
   similar).
@@ -268,12 +277,16 @@ and clear its **Open by default** setting so it does not take the adapter when i
 
 - Dead keys (compose accents) are ignored; OSC 52 clipboard is not supported yet.
 - Only the left mouse button reports drags, matching Termux's emulator.
+- A mouse's back and forward buttons navigate the browser, but Android also sends them as
+  Back/Forward to the phone's foreground app: they come from a mouse rather than a keyboard,
+  and Android only lets accessibility services intercept keyboard keys.
 - One DisplayLink adapter and its first monitor are used; DisplayLink builds are arm64 only.
 - Frames are rendered and compressed on the CPU.
 - Google Play would require an accessibility-use declaration; the app is meant for
   sideloading for now.
-- The browser has a single page and no tabs, extensions, downloads, page zoom or site
-  permissions yet. The monitor size reported to pages applies after restarting the app.
+- The browser has a single page; links meant for a new window open in it. There are no tabs,
+  extensions, downloads, page zoom, site permissions, or file and date pickers yet. The
+  monitor size reported to pages applies after restarting the app.
 
 ## License
 

@@ -20,6 +20,15 @@ class InputRouter(
         }
     }
 
+    /** A mouse's back or forward button: history navigation in the browser. */
+    fun onMouseNavigation(keyCode: Int) {
+        if (source.value != ContentSource.BROWSER) return
+        when (keyCode) {
+            KeyEvent.KEYCODE_BACK -> browser.goBack()
+            KeyEvent.KEYCODE_FORWARD -> browser.goForward()
+        }
+    }
+
     fun onMouse(sample: MouseSample) {
         when (source.value) {
             ContentSource.TERMINAL -> terminal.sendMouse(sample)

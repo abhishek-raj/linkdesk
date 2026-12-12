@@ -43,6 +43,9 @@ class InputCaptureService : AccessibilityService() {
     // Main thread only, like every accessibility callback.
     private var capturing = false
 
+    // Mouse buttons held in the last captured mouse event, to see side buttons being pressed.
+    private var mouseButtons = 0
+
     private val releaseReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = capture.setCaptureRequested(false)
     }
@@ -85,7 +88,21 @@ class InputCaptureService : AccessibilityService() {
     }
 
     override fun onMotionEvent(event: MotionEvent) {
-        if (capturing) input.onMouse(event.toMouseSample())
+        if (!capturing) return
+        // A mouse's side buttons arrive as button bits in its events. Android also turns them
+        // into BACK/FORWARD keys for the phone's foreground app; those keys come from a mouse,
+        // not a keyboard, so Android never offers them to accessibility services to consume.
+        val pressed = event.buttonState and mouseButtons.inv()
+        mouseButtons = event.buttonState
+        if (pressed and MotionEvent.BUTTON_BACK != 0) navigate(KeyEvent.KEYCODE_BACK)
+        if (pressed and MotionEvent.BUTTON_FORWARD != 0) navigate(KeyEvent.KEYCODE_FORWARD)
+        input.onMouse(event.toMouseSample())
+    }
+
+    private fun navigate(keyCode: Int) {
+        // Which button; this is not typed text.
+        log.add("mouse ${KeyEvent.keyCodeToString(keyCode)}")
+        input.onMouseNavigation(keyCode)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) = Unit
@@ -135,6 +152,7 @@ class InputCaptureService : AccessibilityService() {
         )
 
         if (capturing && !routing.captureInput) input.releasePointer()
+        mouseButtons = 0
         capturing = routing.captureInput
         if (capturing) notifier.show() else notifier.hide()
     }
