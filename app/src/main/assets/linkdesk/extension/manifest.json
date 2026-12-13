@@ -1,0 +1,18 @@
+{
+  "manifest_version": 2,
+  "name": "LinkDesk browser support",
+  "description": "Opens links in new tabs on middle-click and Ctrl+click, as desktop browsers do.",
+  "version": "1.0",
+  "browser_specific_settings": {
+    "gecko": { "id": "browser@linkdesk.rajab.dev" }
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["links.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons"]
+}

@@ -1,0 +1,242 @@
+package dev.rajab.linkdesk.browser
+
+import android.content.Context
+import dev.rajab.linkdesk.display.FrameSink
+import dev.rajab.linkdesk.display.FrameSize
+import dev.rajab.linkdesk.screen.VirtualScreen
+import dev.rajab.linkdesk.screen.WindowInput
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.WebExtension
+import java.io.Closeable
+
+/** A window's tabs in order and which one is selected (-1 only while it has none). */
+data class WindowTabs(val tabs: List<BrowserSession>, val selected: Int) {
+    val selectedTab: BrowserSession? get() = tabs.getOrNull(selected)
+}
+
+/**
+ * One browser window: its tabs, and the virtual screen that shows it with its own pointer. Only
+ * the selected tab of the window on the monitor is active; Gecko stops drawing the others and
+ * slows their timers. Each window has its own screen so it can later have its own monitor.
+ *
+ * Threading: main thread.
+ */
+class TabbedWindow(
+    private val context: Context,
+    private val runtime: GeckoRuntime,
+    sink: FrameSink,
+    size: FrameSize,
+    maxFps: Int,
+    private val controller: Controller,
+    restored: SavedWindow? = null,
+) : BrowserSession.Host, Closeable {
+    interface Controller {
+        fun newWindow()
+
+        fun closeWindow(window: TabbedWindow)
+
+        /** Shows the window [offset] places away on the monitor, wrapping around. */
+        fun switchWindow(offset: Int)
+
+        /** A tab's address, title or state changed, or tabs were added, closed or switched. */
+        fun onChanged()
+
+        /** LinkDesk's built-in extension, once installed. */
+        val extension: WebExtension?
+    }
+
+    private val tabList = TabList<BrowserSession>()
+    private val _tabs = MutableStateFlow(WindowTabs(emptyList(), -1))
+    val tabs: StateFlow<WindowTabs> = _tabs.asStateFlow()
+
+    // "2/3" while there are several windows, shown in the tab strip.
+    private val _label = MutableStateFlow<String?>(null)
+    val label: StateFlow<String?> = _label.asStateFlow()
+
+    // Recently closed tabs and where they were, newest last, for Ctrl+Shift+T.
+    private val closedTabs = ArrayDeque<Pair<Int, SavedTab>>()
+
+    // Paused until shown, so a new window never draws over the one on the monitor.
+    val screen = VirtualScreen(context, sink, size).apply {
+        this.maxFps = maxFps
+        setPaused(true)
+    }
+    private val view = BrowserWindow(context, screen.display, this)
+    val input = WindowInput(screen) { view.window?.decorView }
+
+    // Whether this window is on the monitor and someone can see it.
+    private var shown = false
+
+    init {
+        view.show()
+        restored?.tabs?.forEach { addTab(BrowserSession(runtime, this, it), select = false) }
+        if (tabList.size > 0) tabList.select(restored?.selected?.coerceIn(0, tabList.size - 1) ?: 0)
+        applySelection()
+    }
+
+    val selectedTab: BrowserSession? get() = tabList.selected
+
+    fun setLabel(text: String?) {
+        _label.value = text
+    }
+
+    fun setShown(isShown: Boolean) {
+        shown = isShown
+        applyActivity()
+    }
+
+    /** Opens a new tab, by default the home page with the address bar ready for typing. */
+    fun newTab(url: String? = null) {
+        val tab = BrowserSession(runtime, this)
+        addTab(tab, select = true)
+        applySelection()
+        if (url == null) {
+            tab.goHome()
+            view.focusAddress()
+        } else {
+            tab.load(url)
+        }
+        controller.onChanged()
+    }
+
+    /** Loads [text] (a URL, host or search) in the selected tab, or a new one if there is none. */
+    fun open(text: String) {
+        val uri = UrlInput.toUri(text) ?: return
+        selectedTab?.load(uri) ?: newTab(uri)
+    }
+
+    fun closeTab(tab: BrowserSession? = selectedTab) {
+        tab ?: return
+        val index = tabList.remove(tab)
+        if (index < 0) return
+        closedTabs.addLast(index to tab.toSaved())
+        if (closedTabs.size > MAX_CLOSED_TABS) closedTabs.removeFirst()
+        tab.close()
+        if (tabList.size == 0) {
+            // The window goes with its last tab, unless it is the only one; that gets a new tab.
+            controller.closeWindow(this)
+        } else {
+            applySelection()
+            controller.onChanged()
+        }
+    }
+
+    fun reopenClosedTab() {
+        val (index, saved) = closedTabs.removeLastOrNull() ?: return
+        addTab(BrowserSession(runtime, this, saved), select = true, index = index)
+        applySelection()
+        controller.onChanged()
+    }
+
+    /** Closes every tab, keeping them for Ctrl+Shift+T, e.g. when the only window is closed. */
+    fun closeAllTabs() {
+        // From the last tab, so reopening them one by one puts each back where it was.
+        for (tab in tabList.tabs.asReversed()) {
+            closedTabs.addLast(tabList.indexOf(tab) to tab.toSaved())
+            tabList.remove(tab)
+            tab.close()
+        }
+        while (closedTabs.size > MAX_CLOSED_TABS) closedTabs.removeFirst()
+        applySelection()
+    }
+
+    fun selectTab(index: Int) = changeSelection { tabList.select(index) }
+
+    fun selectRelative(offset: Int) = changeSelection { tabList.selectRelative(offset) }
+
+    fun selectNumber(number: Int) = changeSelection { tabList.selectNumber(number) }
+
+    fun newWindow() = controller.newWindow()
+
+    fun closeWindow() = controller.closeWindow(this)
+
+    fun switchWindow(offset: Int) = controller.switchWindow(offset)
+
+    /** A dialog is about to show for [session]'s page: switch to its tab, as desktop browsers do. */
+    fun showDialogFor(session: GeckoSession) {
+        val index = tabList.tabs.indexOfFirst { it.session === session }
+        if (index >= 0 && index != tabList.selectedIndex) selectTab(index)
+    }
+
+    fun toSaved() = SavedWindow(tabList.tabs.map { it.toSaved() }, tabList.selectedIndex.coerceAtLeast(0))
+
+    fun resize(size: FrameSize) {
+        screen.resize(size)
+        input.resize(size)
+    }
+
+    fun debugSummary(): String {
+        val open = tabList.tabs.count { it.isOpen }
+        return "tabs=${tabList.size} open=$open selected=${tabList.selectedIndex} shown=$shown | " +
+            "${screen.debugSummary()} | keys=${input.keysDelivered} handled=${input.keysHandled} | ${view.debugSummary()}"
+    }
+
+    override fun onNewTab(opener: BrowserSession): BrowserSession {
+        val tab = BrowserSession(runtime, this, openedByGecko = true)
+        addTab(tab, opener = opener, select = true)
+        applySelection()
+        controller.onChanged()
+        return tab
+    }
+
+    override fun onChanged(tab: BrowserSession) = controller.onChanged()
+
+    override fun onOpenInNewTab(opener: BrowserSession, url: String, foreground: Boolean) {
+        if (tabList.indexOf(opener) < 0) return
+        val tab = BrowserSession(runtime, this)
+        addTab(tab, opener = opener, select = foreground)
+        tab.loadFrom(opener, url)
+        applySelection()
+        controller.onChanged()
+    }
+
+    /** The built-in extension was installed: every tab takes its requests. */
+    fun attach(extension: WebExtension) = tabList.tabs.forEach { it.attach(extension) }
+
+    override fun close() {
+        view.dismiss()
+        tabList.tabs.forEach(BrowserSession::close)
+        screen.close()
+    }
+
+    private fun addTab(tab: BrowserSession, opener: BrowserSession? = null, select: Boolean, index: Int? = null) {
+        view.attach(tab)
+        controller.extension?.let(tab::attach)
+        tabList.add(tab, opener, select, index)
+    }
+
+    private fun changeSelection(change: () -> Unit) {
+        val before = tabList.selected
+        change()
+        if (tabList.selected === before) return
+        applySelection()
+        controller.onChanged()
+    }
+
+    private fun applySelection() {
+        tabList.selected?.ensureOpen()
+        _tabs.value = WindowTabs(tabList.tabs, tabList.selectedIndex)
+        view.showTab(tabList.selected)
+        applyActivity()
+    }
+
+    private fun applyActivity() {
+        screen.setPaused(!shown)
+        val selected = tabList.selected
+        for (tab in tabList.tabs) {
+            if (!tab.isOpen) continue
+            val active = shown && tab === selected
+            tab.session.setActive(active)
+            // Android keeps the shown page's process alive first when memory runs short.
+            tab.session.setPriorityHint(if (active) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
+        }
+    }
+
+    private companion object {
+        const val MAX_CLOSED_TABS = 10
+    }
+}

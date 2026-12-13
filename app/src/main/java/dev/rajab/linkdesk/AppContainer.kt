@@ -75,7 +75,7 @@ class AppContainer(context: Context) {
     val inputRouter = InputRouter(sourceSwitch.active, sessionManager, browser)
 
     val inputCapture = InputCaptureController(
-        combine(sourceSwitch.active, sessionManager.state, browser.session) { source, session, page ->
+        combine(sourceSwitch.active, sessionManager.state, browser.selectedTab) { source, session, page ->
             when (source) {
                 ContentSource.TERMINAL -> session is SessionState.Connected
                 ContentSource.BROWSER -> page != null
@@ -138,7 +138,7 @@ class AppContainer(context: Context) {
         }
         appScope.launch {
             // Starting a terminal session or a page is a moment to look for a monitor again.
-            combine(sessionManager.state, browser.session) { session, page ->
+            combine(sessionManager.state, browser.selectedTab) { session, page ->
                 session is SessionState.Connected || page != null
             }.distinctUntilChanged().collect { showingContent -> if (showingContent) displayLink.recheck() }
         }

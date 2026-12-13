@@ -106,6 +106,15 @@ include the SDK's `LICENSE` and `NOTICE` (it contains Mbed TLS, Apache-2.0), and
    Ctrl+F and F3 to find in the page, and F11 to hide the toolbar. Pages can go fullscreen
    (videos, for example); Esc leaves fullscreen. Dropdowns and page dialogs open on the
    monitor.
+   **Tabs** work as on desktop browsers: Ctrl+T or **+** opens one, Ctrl+W, its × or a
+   middle-click closes it, Ctrl+Shift+T reopens it, and Ctrl+Tab, Ctrl+PgUp/PgDn and
+   Ctrl+1-9 switch. Links meant for a new window open in a new tab; a middle-click or
+   Ctrl+click on a link opens it in a tab behind the current one, and Shift+click or
+   Ctrl+Shift+click in front of it.
+   **Windows** each have
+   their own tabs; one is on the monitor at a time: Ctrl+N opens one, Ctrl+Alt+←/→ switch,
+   Ctrl+Shift+W closes one. The phone's Browser card lists every window's tabs; tap one to
+   show it. Windows and tabs come back when the browser starts again.
 9. **Save battery** limits the browser to 30 frames per second. When the phone gets warm,
    LinkDesk lowers the limit by itself (to 30, then 15) and says so. **Quit** stops the
    browser, the terminal session, monitor output and capture until you open LinkDesk again;
@@ -192,6 +201,11 @@ Design notes:
   is injected into that window as a real mouse and keyboard would be. A desktop profile
   makes pages see a mouse with hover, no touchscreen, the monitor's screen size and one CSS
   pixel per monitor pixel, so sites use their desktop layouts.
+- **Tabs and windows:** each tab is a GeckoSession; each window has its own virtual display,
+  pointer and tab strip, so a window can later get its own monitor. Only the selected tab of
+  the window on the monitor is active; the other windows' displays are paused. Restored tabs
+  open their page only when first shown, and a tab whose page process crashed or was killed
+  by Android reopens from its last saved state.
 - **Security:** see [Security](#security).
 
 ## Security
@@ -230,6 +244,18 @@ refuses every site permission request (camera, microphone, location, notificatio
 does not request Android camera, microphone or location permissions at all. Page dialogs
 (alerts, confirmations, prompts) name the site that opened them, so a page cannot pass one off
 as the browser's own. File and date pickers, extensions and downloads are not supported yet.
+
+**Built-in extension.** Opening links in new tabs on middle-click and Ctrl+click is done by a
+small extension bundled in the app (`app/src/main/assets/linkdesk/extension`), as GeckoView
+leaves it to apps. Its script runs in every page but only reacts to the user's own clicks on links (not
+events a page makes up); the
+app opens only http and https addresses it sends. It is installed from the app's own files,
+never downloaded.
+
+**Saved tabs.** To restore windows and tabs, each tab's address, title and Gecko's saved state
+(history, scroll position and form data typed into pages) are kept in
+`browser-session.json` in the app's private storage, which other apps cannot read. Closing
+tabs removes them from it.
 
 **To do before a public release:**
 
@@ -339,9 +365,9 @@ and clear its **Open by default** setting so it does not take the adapter when i
 - Frames are rendered and compressed on the CPU.
 - Google Play would require an accessibility-use declaration; the app is meant for
   sideloading for now.
-- The browser has a single page; links meant for a new window open in it. There are no tabs,
-  extensions, downloads, page zoom, site permissions, or file and date pickers yet. The
-  monitor size reported to pages applies after restarting the app.
+- The browser has no extensions, downloads, page zoom, site permissions, or file and date
+  pickers yet, and windows are shown one at a time. The monitor size reported to pages
+  applies after restarting the app.
 
 ## License
 

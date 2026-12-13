@@ -20,8 +20,14 @@ import org.mozilla.geckoview.SessionFinder
  *
  * Threading: main thread.
  */
-internal class FindBar(context: Context, private val finder: SessionFinder, private val onClosed: () -> Unit) :
-    LinearLayout(context) {
+internal class FindBar(context: Context, private val onClosed: () -> Unit) : LinearLayout(context) {
+    /** The selected tab's finder; switching tabs closes the bar first, clearing the old tab's highlights. */
+    var finder: SessionFinder? = null
+        set(value) {
+            field = value
+            value?.displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL or GeckoSession.FINDER_DISPLAY_DRAW_LINK_OUTLINE
+        }
+
     private val field = EditText(context)
     private val matches = TextView(context)
 
@@ -36,7 +42,6 @@ internal class FindBar(context: Context, private val finder: SessionFinder, priv
         setBackgroundColor(BrowserStyle.BAR_COLOR)
         setPadding(BrowserStyle.BAR_PADDING_PX, 0, BrowserStyle.BAR_PADDING_PX, 0)
         visibility = View.GONE
-        finder.displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL or GeckoSession.FINDER_DISPLAY_DRAW_LINK_OUTLINE
 
         field.apply {
             isSingleLine = true
@@ -81,7 +86,7 @@ internal class FindBar(context: Context, private val finder: SessionFinder, priv
     fun close() {
         if (!isOpen) return
         searchNumber++
-        finder.clear()
+        finder?.clear()
         matches.text = ""
         visibility = View.GONE
         onClosed()
@@ -95,6 +100,7 @@ internal class FindBar(context: Context, private val finder: SessionFinder, priv
     /** Searches for [text], or for the next match of the current text when null. */
     private fun find(text: String?, backwards: Boolean) {
         val number = ++searchNumber
+        val finder = finder ?: return
         if (text != null && text.isEmpty()) {
             finder.clear()
             matches.text = ""

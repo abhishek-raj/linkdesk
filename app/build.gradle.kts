@@ -103,4 +103,5 @@ dependencies {
     implementation(libs.geckoview)
 
     testImplementation(libs.junit)
+    testImplementation(libs.org.json)
 }

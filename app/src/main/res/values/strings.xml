@@ -95,6 +95,11 @@
     <string name="browser_title">Browser</string>
     <string name="browser_not_open">Not running. Open it to browse on the monitor with the keyboard and mouse.</string>
     <string name="browser_address">Open an address or search</string>
+    <string name="browser_new_tab">New tab</string>
+    <string name="action_new_tab">New tab</string>
+    <string name="action_close_tab">Close</string>
+    <string name="browser_window">Window %1$d</string>
+    <string name="browser_window_shown">Window %1$d, on the monitor</string>
     <string name="browser_address_hint">Search or enter address</string>
     <string name="action_open_browser">Open browser</string>
     <string name="action_home">Home</string>

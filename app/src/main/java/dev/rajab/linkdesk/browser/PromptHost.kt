@@ -40,8 +40,15 @@ internal class PromptHost(
     private val layer: FrameLayout,
     private val currentUrl: () -> String,
     private val onClosed: () -> Unit,
+    /** A dialog is about to show for [GeckoSession]'s page, e.g. to switch to its tab first. */
+    private val onShowing: (GeckoSession) -> Unit = {},
 ) : PromptDelegate {
-    private class Shown(val prompt: BasePrompt, val result: GeckoResult<PromptResponse>, val cancel: () -> PromptResponse) {
+    private class Shown(
+        val session: GeckoSession,
+        val prompt: BasePrompt,
+        val result: GeckoResult<PromptResponse>,
+        val cancel: () -> PromptResponse,
+    ) {
         // Keyboard behaviour, set while the dialog is built.
         var enter: (() -> PromptResponse)? = null
         var fields: List<EditText> = emptyList()
@@ -104,14 +111,14 @@ internal class PromptHost(
     }
 
     override fun onAlertPrompt(session: GeckoSession, prompt: PromptDelegate.AlertPrompt) =
-        show(prompt, cancel = { prompt.dismiss() }) { entry, done ->
+        show(session, prompt, cancel = { prompt.dismiss() }) { entry, done ->
             card(siteTitle(prompt.title), prompt.message) {
                 addButtons(entry, done, positive = context.getString(R.string.dialog_ok) to { prompt.dismiss() })
             }
         }
 
     override fun onButtonPrompt(session: GeckoSession, prompt: PromptDelegate.ButtonPrompt) =
-        show(prompt, cancel = { prompt.confirm(PromptDelegate.ButtonPrompt.Type.NEGATIVE) }) { entry, done ->
+        show(session, prompt, cancel = { prompt.confirm(PromptDelegate.ButtonPrompt.Type.NEGATIVE) }) { entry, done ->
             card(siteTitle(prompt.title), prompt.message) {
                 addButtons(
                     entry,
@@ -125,7 +132,7 @@ internal class PromptHost(
         }
 
     override fun onTextPrompt(session: GeckoSession, prompt: PromptDelegate.TextPrompt) =
-        show(prompt, cancel = { prompt.dismiss() }) { entry, done ->
+        show(session, prompt, cancel = { prompt.dismiss() }) { entry, done ->
             card(siteTitle(prompt.title), prompt.message) {
                 val field = textField(prompt.defaultValue.orEmpty(), password = false)
                 addView(field)
@@ -141,7 +148,7 @@ internal class PromptHost(
         }
 
     override fun onAuthPrompt(session: GeckoSession, prompt: PromptDelegate.AuthPrompt) =
-        show(prompt, cancel = { prompt.dismiss() }) { entry, done ->
+        show(session, prompt, cancel = { prompt.dismiss() }) { entry, done ->
             card(prompt.title ?: context.getString(R.string.dialog_sign_in), prompt.message) {
                 val options = prompt.authOptions
                 val onlyPassword = options.flags and PromptDelegate.AuthPrompt.AuthOptions.Flags.ONLY_PASSWORD != 0
@@ -172,7 +179,7 @@ internal class PromptHost(
         }
 
     override fun onBeforeUnloadPrompt(session: GeckoSession, prompt: PromptDelegate.BeforeUnloadPrompt) =
-        show(prompt, cancel = { prompt.confirm(AllowOrDeny.DENY) }) { entry, done ->
+        show(session, prompt, cancel = { prompt.confirm(AllowOrDeny.DENY) }) { entry, done ->
             card(context.getString(R.string.dialog_leave_title), context.getString(R.string.dialog_leave_message)) {
                 addButtons(
                     entry,
@@ -184,7 +191,7 @@ internal class PromptHost(
         }
 
     override fun onRepostConfirmPrompt(session: GeckoSession, prompt: PromptDelegate.RepostConfirmPrompt) =
-        show(prompt, cancel = { prompt.confirm(AllowOrDeny.DENY) }) { entry, done ->
+        show(session, prompt, cancel = { prompt.confirm(AllowOrDeny.DENY) }) { entry, done ->
             card(context.getString(R.string.dialog_resend_title), context.getString(R.string.dialog_resend_message)) {
                 addButtons(
                     entry,
@@ -197,7 +204,7 @@ internal class PromptHost(
 
     /** A `<select>` list (single or multiple choice) or a page's own menu. */
     override fun onChoicePrompt(session: GeckoSession, prompt: ChoicePrompt) =
-        show(prompt, cancel = { prompt.dismiss() }, dismissOnOutsideClick = true) { entry, done ->
+        show(session, prompt, cancel = { prompt.dismiss() }, dismissOnOutsideClick = true) { entry, done ->
             val multiple = prompt.type == ChoicePrompt.Type.MULTIPLE
             val checked = mutableSetOf<ChoicePrompt.Choice>()
             val rows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -255,13 +262,14 @@ internal class PromptHost(
         }
 
     private fun show(
+        session: GeckoSession,
         prompt: BasePrompt,
         cancel: () -> PromptResponse,
         dismissOnOutsideClick: Boolean = false,
         build: (entry: Shown, done: (PromptResponse) -> Unit) -> View,
     ): GeckoResult<PromptResponse> {
         val result = GeckoResult<PromptResponse>()
-        val entry = Shown(prompt, result, cancel)
+        val entry = Shown(session, prompt, result, cancel)
         prompt.setDelegate(
             object : PromptDelegate.PromptInstanceDelegate {
                 // The page withdrew the prompt, e.g. by navigating away.
@@ -281,6 +289,7 @@ internal class PromptHost(
 
     private fun present(entry: Shown, content: () -> View) {
         shown = entry
+        onShowing(entry.session)
         layer.removeAllViews()
         layer.setBackgroundColor(SCRIM_COLOR)
         // The scrim takes clicks, so the page behind the dialog cannot be used meanwhile.

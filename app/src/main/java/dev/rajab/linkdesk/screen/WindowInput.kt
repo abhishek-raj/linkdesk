@@ -23,6 +23,10 @@ class WindowInput(private val screen: VirtualScreen, private val window: () -> V
     private var heldButtons = 0
     private var downTime = 0L
 
+    // The keyboard's modifiers (Ctrl, Shift, Alt) now, which pages read on mouse events too,
+    // e.g. for Ctrl+click and Shift+click.
+    private var metaState = 0
+
     /** Key presses delivered, and how many the window handled. */
     var keysDelivered = 0
         private set
@@ -61,6 +65,8 @@ class WindowInput(private val screen: VirtualScreen, private val window: () -> V
     }
 
     fun onKey(original: KeyEvent): Boolean {
+        // The on-screen keyboard's sticky Ctrl and Alt apply to the next key only, not to clicks.
+        if (original.flags and KeyEvent.FLAG_SOFT_KEYBOARD == 0) metaState = original.metaState
         val target = window() ?: return false
         // A copy: the accessibility service recycles the original once it returns, while views
         // such as GeckoView may still read it later.
@@ -74,6 +80,8 @@ class WindowInput(private val screen: VirtualScreen, private val window: () -> V
 
     /** Releases held mouse buttons, e.g. when input capture stops mid-drag. */
     fun release() {
+        // Modifier releases may not reach here once input stops being captured.
+        metaState = 0
         pointer.releaseAll()
         if (heldButtons == 0) return
         heldButtons = 0
@@ -107,7 +115,7 @@ class WindowInput(private val screen: VirtualScreen, private val window: () -> V
         val gestureStart = if (heldButtons != 0 || action == MotionEvent.ACTION_UP) downTime else now
         return MotionEvent.obtain(
             gestureStart, now, action, 1, arrayOf(properties), arrayOf(coords),
-            0, heldButtons, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0,
+            metaState, heldButtons, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0,
         )
     }
 }

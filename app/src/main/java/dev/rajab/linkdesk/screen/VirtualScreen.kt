@@ -45,7 +45,10 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
     // Main thread.
     var size = initialSize
         private set
-    private var paused = false
+
+    // Written on the main thread, read on the frame thread: a paused screen delivers nothing, not
+    // even frames it took just before, so another screen can own the sink meanwhile.
+    @Volatile private var paused = false
 
     // Written on the main thread, read on the frame thread.
     @Volatile private var reader = newReader(initialSize)
@@ -259,7 +262,10 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
         return bounds
     }
 
-    private fun deliver(target: Bitmap, changed: List<Rect>?) = outputTimer.time { sink.onFrame(target, changed) }
+    private fun deliver(target: Bitmap, changed: List<Rect>?) {
+        if (paused) return
+        outputTimer.time { sink.onFrame(target, changed) }
+    }
 
     private companion object {
         const val NAME = "LinkDesk"

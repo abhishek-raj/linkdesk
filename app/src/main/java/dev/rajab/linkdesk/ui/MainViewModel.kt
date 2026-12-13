@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.rajab.linkdesk.AppContainer
 import dev.rajab.linkdesk.browser.BrowserSession
+import dev.rajab.linkdesk.browser.BrowserWindows
 import dev.rajab.linkdesk.diagnostics.DiagnosticsReport
 import dev.rajab.linkdesk.display.ContentSource
 import dev.rajab.linkdesk.display.DisplayMode
@@ -29,7 +30,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val inputServiceConnected: StateFlow<Boolean> = container.inputCapture.serviceConnected
     val inputAvailable: StateFlow<Boolean> = container.inputCapture.inputAvailable
     val contentSource: StateFlow<ContentSource> = container.sourceSwitch.active
-    val browserSession: StateFlow<BrowserSession?> = container.browser.session
+    val browserSession: StateFlow<BrowserSession?> = container.browser.selectedTab
+    val browserWindows: StateFlow<BrowserWindows> = container.browser.windowsState
     val displayLinkState: StateFlow<DisplayLinkState> = container.displayLink.state
     val displaySize: StateFlow<FrameSize?> = container.displayLink.activeSize
     val displayLinkEnabled: StateFlow<Boolean> = container.displayLink.enabled
@@ -74,11 +76,11 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     /** Shows [source] on the monitor; choosing the browser opens it if it is not running. */
     fun selectSource(source: ContentSource) {
-        if (source == ContentSource.BROWSER && container.browser.session.value == null) container.browser.openHome()
+        if (source == ContentSource.BROWSER) container.browser.start()
         container.sourceSwitch.select(source)
     }
 
-    fun browserHome() = container.browser.session.value?.goHome()
+    fun browserHome() = container.browser.selectedTab.value?.goHome()
 
     /** Opens a URL, host or search in the browser and shows the browser on the monitor. */
     fun openInBrowser(text: String) {
@@ -86,9 +88,20 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         container.sourceSwitch.select(ContentSource.BROWSER)
     }
 
-    fun browserBack() = container.browser.session.value?.goBack()
+    fun browserBack() = container.browser.selectedTab.value?.goBack()
 
-    fun browserReload() = container.browser.session.value?.reload()
+    fun browserReload() = container.browser.selectedTab.value?.reload()
+
+    /** Shows [window]'s tab [index] on the monitor. */
+    fun selectBrowserTab(window: Int, index: Int) {
+        container.browser.selectWindow(window)
+        container.browser.windowsState.value.windows.getOrNull(window)?.selectTab(index)
+    }
+
+    fun closeBrowserTab(tab: BrowserSession) =
+        container.browser.windowsState.value.windows.firstOrNull { tab in it.tabs.value.tabs }?.closeTab(tab)
+
+    fun newBrowserTab() = container.browser.windowsState.value.activeWindow?.newTab()
 
     fun closeBrowser() {
         container.browser.close()

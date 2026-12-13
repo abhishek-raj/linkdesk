@@ -3,6 +3,7 @@ package dev.rajab.linkdesk.ui
 import android.content.ClipData
 import android.view.SurfaceView
 import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -45,12 +47,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rajab.linkdesk.R
+import dev.rajab.linkdesk.browser.BrowserHome
 import dev.rajab.linkdesk.browser.BrowserSession
+import dev.rajab.linkdesk.browser.BrowserWindows
 import dev.rajab.linkdesk.display.ContentSource
 import dev.rajab.linkdesk.display.FrameRatePolicy
 import dev.rajab.linkdesk.display.DisplayMode
@@ -82,6 +88,7 @@ fun MainScreen(
     val inputAvailable by viewModel.inputAvailable.collectAsStateWithLifecycle()
     val contentSource by viewModel.contentSource.collectAsStateWithLifecycle()
     val browserSession by viewModel.browserSession.collectAsStateWithLifecycle()
+    val browserWindows by viewModel.browserWindows.collectAsStateWithLifecycle()
 
     Scaffold { padding ->
         Column(
@@ -122,6 +129,10 @@ fun MainScreen(
             SectionCard(stringResource(R.string.browser_title)) {
                 BrowserSection(
                     session = browserSession,
+                    windows = browserWindows,
+                    onSelectTab = viewModel::selectBrowserTab,
+                    onCloseTab = viewModel::closeBrowserTab,
+                    onNewTab = viewModel::newBrowserTab,
                     onOpenBrowser = { viewModel.selectSource(ContentSource.BROWSER) },
                     onOpen = viewModel::openInBrowser,
                     onBack = viewModel::browserBack,
@@ -272,6 +283,10 @@ private fun SourceSection(source: ContentSource, onSelect: (ContentSource) -> Un
 @Composable
 private fun BrowserSection(
     session: BrowserSession?,
+    windows: BrowserWindows,
+    onSelectTab: (window: Int, tab: Int) -> Unit,
+    onCloseTab: (BrowserSession) -> Unit,
+    onNewTab: () -> Unit,
     onOpenBrowser: () -> Unit,
     onOpen: (String) -> Unit,
     onBack: () -> Unit,
@@ -300,8 +315,10 @@ private fun BrowserSection(
                 OutlinedButton(onClick = onBack, enabled = page.canGoBack) { Text(stringResource(R.string.action_back)) }
                 OutlinedButton(onClick = onReload) { Text(stringResource(R.string.action_reload)) }
                 OutlinedButton(onClick = onHome) { Text(stringResource(R.string.action_home)) }
+                OutlinedButton(onClick = onNewTab) { Text(stringResource(R.string.action_new_tab)) }
                 TextButton(onClick = onClose) { Text(stringResource(R.string.action_close_browser)) }
             }
+            BrowserTabs(windows, onSelectTab, onCloseTab)
         }
         // A shortcut from the phone; the browser's own address bar on the monitor does the same.
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -315,6 +332,48 @@ private fun BrowserSection(
             )
             Button(onClick = { onOpen(address) }, enabled = address.isNotBlank()) {
                 Text(stringResource(R.string.action_go))
+            }
+        }
+    }
+}
+
+/** Every window's tabs; tapping one shows it on the monitor. */
+@Composable
+private fun BrowserTabs(windows: BrowserWindows, onSelect: (window: Int, tab: Int) -> Unit, onClose: (BrowserSession) -> Unit) {
+    Column {
+        windows.windows.forEachIndexed { windowIndex, window ->
+            key(window) {
+                val tabs by window.tabs.collectAsStateWithLifecycle()
+                if (windows.windows.size > 1) {
+                    Text(
+                        stringResource(
+                            if (windowIndex == windows.active) R.string.browser_window_shown else R.string.browser_window,
+                            windowIndex + 1,
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                tabs.tabs.forEachIndexed { tabIndex, tab ->
+                    key(tab) {
+                        val page by tab.page.collectAsStateWithLifecycle()
+                        val shown = windowIndex == windows.active && tabIndex == tabs.selected
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable { onSelect(windowIndex, tabIndex) },
+                        ) {
+                            Text(
+                                page.title.ifBlank { BrowserHome.displayed(page.url).ifBlank { stringResource(R.string.browser_new_tab) } },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (shown) FontWeight.Bold else null,
+                                color = if (page.crashed) MaterialTheme.colorScheme.error else Color.Unspecified,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { onClose(tab) }) { Text(stringResource(R.string.action_close_tab)) }
+                        }
+                    }
+                }
             }
         }
     }
