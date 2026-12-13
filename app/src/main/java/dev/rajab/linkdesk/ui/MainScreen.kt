@@ -67,6 +67,7 @@ fun MainScreen(
     viewModel: MainViewModel,
     previewSink: SurfacePreviewSink,
     onOpenAccessibilitySettings: () -> Unit,
+    onOpenTouchpad: () -> Unit,
     onQuit: () -> Unit,
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -152,6 +153,11 @@ fun MainScreen(
                     captureActive = captureActive,
                     onCaptureChange = viewModel::setCaptureRequested,
                     onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                )
+                TouchpadSection(
+                    naturalScroll = settings.naturalScroll,
+                    onNaturalScrollChange = viewModel::setNaturalScroll,
+                    onOpenTouchpad = onOpenTouchpad,
                 )
             }
             SectionCard(title = null) {
@@ -430,6 +436,19 @@ private fun CaptureSection(
             )
         }
         Text(stringResource(R.string.capture_hint, CaptureHotkey.LABEL), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun TouchpadSection(naturalScroll: Boolean, onNaturalScrollChange: (Boolean) -> Unit, onOpenTouchpad: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.touchpad_hint), style = MaterialTheme.typography.bodySmall)
+        Button(onClick = onOpenTouchpad) { Text(stringResource(R.string.action_open_touchpad)) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.natural_scroll_switch), modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            Switch(checked = naturalScroll, onCheckedChange = onNaturalScrollChange)
+        }
     }
 }
 

@@ -53,6 +53,19 @@
     <string name="capture_title">Keyboard and mouse</string>
     <string name="capture_service_off">Turn on \"LinkDesk input capture\" in Accessibility settings so external keyboards and mice can control the terminal and browser while you use other apps.</string>
     <string name="capture_switch">Send external keyboard and mouse to LinkDesk</string>
+    <string name="touchpad_hint">No keyboard or mouse? Use the phone as a touchpad and keyboard. No accessibility access needed.</string>
+    <string name="action_open_touchpad">Open touchpad and keyboard</string>
+    <string name="natural_scroll_switch">Natural scrolling (content follows two fingers)</string>
+    <string name="touchpad_title">Touchpad and keyboard</string>
+    <string name="action_show_keyboard">Keyboard</string>
+    <string name="action_hide_keyboard">Hide keyboard</string>
+    <string name="action_close">Close</string>
+    <string name="touchpad_nothing_to_control">Nothing to control yet: open the browser or connect a terminal.</string>
+    <string name="touchpad_controls_browser">Controlling the browser</string>
+    <string name="touchpad_controls_terminal">Controlling the terminal</string>
+    <string name="touchpad_gestures">One finger moves the pointer. Tap to click, tap with two fingers to right-click, drag with two fingers to scroll. To drag, tap, then tap again and hold.</string>
+    <string name="mouse_left">Left</string>
+    <string name="mouse_right">Right</string>
     <string name="capture_hint">Toggle with %1$s on the keyboard, or tap Release in the notification. The touchscreen always stays with the phone.</string>
 
     <string name="displaylink_title">External display (DisplayLink)</string>

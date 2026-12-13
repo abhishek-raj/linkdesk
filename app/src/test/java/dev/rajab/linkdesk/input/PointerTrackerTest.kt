@@ -46,6 +46,19 @@ class PointerTrackerTest {
     }
 
     @Test
+    fun `touchpad samples without a position do not disturb the mouse's absolute fallback`() {
+        val tracker = PointerTracker(width = 200, height = 100)
+        tracker.process(sample(absoluteX = 10f, absoluteY = 10f))
+
+        // A touchpad click: no movement and no position, which must not read as a jump to 0,0.
+        val click = tracker.process(MouseSample(0f, 0f, 0f, 0f, MotionEvent.BUTTON_PRIMARY, hasAbsolute = false))
+        val mouse = tracker.process(sample(absoluteX = 14f, absoluteY = 7f))
+
+        assertEquals(listOf(PointerAction.Pressed(MouseButton.PRIMARY)), click)
+        assertEquals(listOf(PointerAction.Moved(104f, 47f), PointerAction.Released(MouseButton.PRIMARY)), mouse)
+    }
+
+    @Test
     fun `reports button changes after movement`() {
         val tracker = PointerTracker(width = 200, height = 100)
 

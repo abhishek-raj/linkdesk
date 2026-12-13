@@ -15,6 +15,8 @@ data class MouseSample(
     val verticalScroll: Float = 0f,
     /** When Android received the event, in [android.os.SystemClock.uptimeMillis] time. */
     val eventTimeMs: Long = 0,
+    /** False for samples with only relative movement, such as the on-screen touchpad's. */
+    val hasAbsolute: Boolean = true,
 )
 
 enum class MouseButton(val androidMask: Int) {
@@ -94,7 +96,7 @@ class PointerTracker(
     }
 
     private fun moveBy(sample: MouseSample): PointerAction.Moved? {
-        val useRelative = sample.relativeX != 0f || sample.relativeY != 0f
+        val useRelative = !sample.hasAbsolute || sample.relativeX != 0f || sample.relativeY != 0f
         val dx: Float
         val dy: Float
         when {
@@ -111,9 +113,11 @@ class PointerTracker(
                 dy = 0f
             }
         }
-        hasLastAbsolute = true
-        lastAbsoluteX = sample.absoluteX
-        lastAbsoluteY = sample.absoluteY
+        if (sample.hasAbsolute) {
+            hasLastAbsolute = true
+            lastAbsoluteX = sample.absoluteX
+            lastAbsoluteY = sample.absoluteY
+        }
 
         val newX = (x + dx * sensitivity).coerceIn(0f, width - 1f)
         val newY = (y + dy * sensitivity).coerceIn(0f, height - 1f)

@@ -110,6 +110,13 @@ include the SDK's `LICENSE` and `NOTICE` (it contains Mbed TLS, Apache-2.0), and
    LinkDesk lowers the limit by itself (to 30, then 15) and says so. **Quit** stops the
    browser, the terminal session, monitor output and capture until you open LinkDesk again;
    swiping the app away does not, because Android keeps its accessibility service running.
+10. No keyboard or mouse? **Open touchpad and keyboard** turns the phone into both, without
+    the accessibility service. One finger moves the pointer (faster when it moves quickly),
+    a tap clicks, a two-finger tap right-clicks, two fingers scroll, and tapping then tapping
+    again and holding drags; **Left** and **Right** buttons work too. **Keyboard** opens the
+    phone's keyboard, and the extra keys row adds Esc, Tab, Ctrl, Alt, arrows, Home, End, Page
+    Up/Down and, under **FN**, F1-F12. Ctrl and Alt apply to the next key; tap twice to lock
+    them. **Natural scrolling** sets which way two fingers scroll.
 
 ## How it works
 
@@ -127,7 +134,7 @@ external keyboard/mouse ─▶ InputCaptureService ─▶ SessionManager ─▶ 
 |---|---|
 | `ssh` | sshj connection, the app's Ed25519 client key, trust-on-first-use host keys |
 | `terminal` | `RemoteTerminal` (emulator, rendering, I/O threads), key encoding, mouse reporting |
-| `input` | Accessibility capture service, pointer tracking, key routing, capture state |
+| `input` | Accessibility capture service, on-screen touchpad and keyboard, pointer tracking, key routing, capture state |
 | `session` | The single session's lifecycle, outliving the activity |
 | `display` | Frame sinks, terminal/browser source switch |
 | `screen` | A private virtual display at the monitor's size, its frame copy and pointer, and input injection into its window |
@@ -144,6 +151,10 @@ Design notes:
   app's key stream well-formed when capture toggles mid-keypress. Android auto-repeats only
   keys it delivers to a window, so `KeyRepeater` repeats a held captured key itself, at the
   system's key-repeat delay and rate.
+- **On-screen touchpad and keyboard** feed the same router as captured input. The phone's
+  keyboard is asked for raw key input, as Termux's terminal does (no suggestions or swipe
+  typing): typed characters become key presses on a virtual keyboard, and characters with no
+  key, such as emoji, are sent as text.
 - **Pointer** position is tracked from Android's relative mouse movement, so it is not
   limited by where the phone's own cursor stops at the screen edge. The phone may still
   show its cursor; clicks never reach phone apps while capture is on.
@@ -318,6 +329,8 @@ and clear its **Open by default** setting so it does not take the adapter when i
 ## Known limitations
 
 - Dead keys (compose accents) are ignored; OSC 52 clipboard is not supported yet.
+- The on-screen keyboard has no word suggestions, swipe or voice typing yet, and the touchpad
+  scrolls vertically only.
 - Only the left mouse button reports drags, matching Termux's emulator.
 - A mouse's back and forward buttons navigate the browser, but Android also sends them as
   Back/Forward to the phone's foreground app: they come from a mouse rather than a keyboard,

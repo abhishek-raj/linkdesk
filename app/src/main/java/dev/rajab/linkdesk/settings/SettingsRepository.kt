@@ -23,6 +23,7 @@ class SettingsRepository(private val preferences: SharedPreferences) {
             if (monitorMode == null) remove(KEY_MONITOR_MODE) else putString(KEY_MONITOR_MODE, monitorMode.serialize())
             putBoolean(KEY_FULL_REDRAW, settings.fullRedraw)
             putBoolean(KEY_SAVE_BATTERY, settings.saveBattery)
+            putBoolean(KEY_NATURAL_SCROLL, settings.naturalScroll)
         }
         _settings.value = settings
     }
@@ -39,6 +40,7 @@ class SettingsRepository(private val preferences: SharedPreferences) {
             monitorMode = preferences.getString(KEY_MONITOR_MODE, null)?.let(DisplayMode::parse),
             fullRedraw = preferences.getBoolean(KEY_FULL_REDRAW, defaults.fullRedraw),
             saveBattery = preferences.getBoolean(KEY_SAVE_BATTERY, defaults.saveBattery),
+            naturalScroll = preferences.getBoolean(KEY_NATURAL_SCROLL, defaults.naturalScroll),
         )
     }
 
@@ -52,5 +54,6 @@ class SettingsRepository(private val preferences: SharedPreferences) {
         const val KEY_MONITOR_MODE = "monitor_mode"
         const val KEY_FULL_REDRAW = "full_redraw"
         const val KEY_SAVE_BATTERY = "save_battery"
+        const val KEY_NATURAL_SCROLL = "natural_scroll"
     }
 }

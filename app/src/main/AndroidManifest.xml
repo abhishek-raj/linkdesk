@@ -34,6 +34,12 @@
                 android:resource="@xml/displaylink_usb_devices" />
         </activity>
 
+        <activity
+            android:name=".ui.TouchpadActivity"
+            android:exported="false"
+            android:label="@string/touchpad_title"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".input.InputCaptureService"
             android:exported="false"

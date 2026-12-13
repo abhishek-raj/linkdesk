@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
                     onOpenAccessibilitySettings = {
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     },
+                    onOpenTouchpad = { startActivity(Intent(this, TouchpadActivity::class.java)) },
                     onQuit = {
                         viewModel.quit()
                         finishAndRemoveTask()

@@ -99,6 +99,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setSaveBattery(enabled: Boolean) = container.settingsRepository.save(settings.value.copy(saveBattery = enabled))
 
+    fun setNaturalScroll(enabled: Boolean) = container.settingsRepository.save(settings.value.copy(naturalScroll = enabled))
+
     /** The browser's frame-rate limit now, lowered from the user's choice while the phone is hot. */
     val frameRateLimit: StateFlow<Int> = container.frameRateLimit
 

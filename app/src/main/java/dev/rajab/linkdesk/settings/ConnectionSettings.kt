@@ -18,6 +18,8 @@ data class ConnectionSettings(
     val fullRedraw: Boolean = false,
     /** Limit the browser to 30 frames a second instead of 60, for less heat and battery use. */
     val saveBattery: Boolean = false,
+    /** On-screen touchpad: two-finger scrolling moves the content with the fingers, as on a phone. */
+    val naturalScroll: Boolean = true,
 ) {
     val target: SshTarget get() = SshTarget(host, port, username)
 

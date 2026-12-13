@@ -27,11 +27,12 @@ class MouseBatcher {
     private fun merge(earlier: MouseSample, later: MouseSample) = MouseSample(
         relativeX = earlier.relativeX + later.relativeX,
         relativeY = earlier.relativeY + later.relativeY,
-        absoluteX = later.absoluteX,
-        absoluteY = later.absoluteY,
+        absoluteX = if (later.hasAbsolute) later.absoluteX else earlier.absoluteX,
+        absoluteY = if (later.hasAbsolute) later.absoluteY else earlier.absoluteY,
         buttonState = later.buttonState,
         verticalScroll = earlier.verticalScroll + later.verticalScroll,
         // The oldest event time, so latency measurements include the merged wait.
         eventTimeMs = earlier.eventTimeMs,
+        hasAbsolute = earlier.hasAbsolute || later.hasAbsolute,
     )
 }
