@@ -22,14 +22,37 @@ terminal. A VNC backend for graphical apps is planned.
 
 ## Build and install
 
-Built on the phone itself with
-[termux-android-dev](https://github.com/abhishek-raj/termux-android-dev); any normal
-Android SDK setup works too. Needs SDK platform `android-37.2`.
+Every push is built by [GitHub Actions](.github/workflows/build.yml): the tests run, and
+the debug APK, with DisplayLink support, is attached to the run as an artifact together with
+the licenses of what it contains. Debug APKs are signed with a different throwaway key on
+each run, so uninstall the previous one before installing another.
+
+To build it yourself, any normal Android SDK setup works: it needs SDK platform
+`android-37.2`, plus NDK `27.2.12479018` and CMake `3.22.1` for DisplayLink support.
 
 ```bash
 ./gradlew assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
-./gradlew installDebug         # needs adb, e.g. adb-local from termux-android-dev
+./gradlew installDebug         # needs adb
 ```
+
+### Building on the phone (Termux)
+
+LinkDesk can be built on an arm64 phone in [Termux](https://termux.dev). Google's SDK tools
+and NDK are made for x86_64 computers, so a setup script installs Termux's native `aapt2`,
+`cmake` and `ninja`, and an arm64 build of NDK r27c from
+[android-ndk-custom](https://github.com/HomuHomu833/android-ndk-custom), a third-party build.
+Every download is checked against a pinned checksum. It needs about 3 GB of free space.
+
+```bash
+pkg install git
+git clone https://github.com/abhishek-raj/linkdesk && cd linkdesk
+bash scripts/setup-termux.sh --accept-displaylink-license   # omit the flag to skip DisplayLink
+./gradlew --no-daemon assembleDebug
+```
+
+The script asks you to accept the Android SDK licenses, installs only the Termux packages
+that are missing, and can be run again safely. It uses `$ANDROID_HOME` if set, otherwise
+`~/android-sdk`.
 
 Without adb, `termux-open app/build/outputs/apk/debug/app-debug.apk` opens the package
 installer.
@@ -46,12 +69,13 @@ repository. Fetch them, after reading the
 ./gradlew assembleDebug                               # now includes DisplayLink output
 ```
 
-The native build needs NDK `27.2.12479018` and CMake `3.22.1`. On a phone, set them up as
-described in termux-android-dev. Without `third_party/`, the app builds without native code
-and shows DisplayLink as not included.
+The native build needs NDK `27.2.12479018` and CMake `3.22.1`. Without `third_party/`, the
+app builds without native code and shows DisplayLink as not included.
 
-Keep APKs built with the SDK for your own use: the SDK license restricts redistributing it,
-and the bundled libusb is LGPL-2.1.
+The SDK's license (section 2(c)) allows redistributing it unmodified, in object code, for use
+with Synaptics chips, which DisplayLink adapters are. If you share an APK built with it,
+include the SDK's `LICENSE` and `NOTICE` (it contains Mbed TLS, Apache-2.0), and for libusb
+(LGPL-2.1), its license and where to get its source; the GitHub Actions artifact does this.
 
 ## Use
 
@@ -244,8 +268,8 @@ Planned, before the first public release:
    repository), GitHub security alerts and [OSV-Scanner](https://google.github.io/osv-scanner/)
    in CI, and watching [Mozilla's security advisories](https://www.mozilla.org/security/advisories/)
    and sshj's releases.
-2. **Building:** a GitHub Actions workflow that runs the tests and publishes a signed APK to
-   GitHub Releases. A GeckoView update is usually only a version change.
+2. **Building:** the GitHub Actions workflow already runs the tests and builds a debug APK;
+   still to come is publishing a release-signed APK to GitHub Releases. A GeckoView update is usually only a version change.
 3. **Delivering:** an in-app update check against GitHub Releases, or
    [Obtainium](https://github.com/ImranR98/Obtainium). Every release is signed with the same
    key, which is backed up safely.
