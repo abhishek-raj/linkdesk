@@ -106,6 +106,10 @@ include the SDK's `LICENSE` and `NOTICE` (it contains Mbed TLS, Apache-2.0), and
    Ctrl+F and F3 to find in the page, and F11 to hide the toolbar. Pages can go fullscreen
    (videos, for example); Esc leaves fullscreen. Dropdowns and page dialogs open on the
    monitor.
+9. **Save battery** limits the browser to 30 frames per second. When the phone gets warm,
+   LinkDesk lowers the limit by itself (to 30, then 15) and says so. **Quit** stops the
+   browser, the terminal session, monitor output and capture until you open LinkDesk again;
+   swiping the app away does not, because Android keeps its accessibility service running.
 
 ## How it works
 
@@ -149,6 +153,13 @@ Design notes:
   re-rendered only when the terminal changes, and only the changed rows (found by
   comparing per-row signatures) and cursor spots are sent to the monitor.
   **Redraw the whole screen every frame** (under Troubleshooting) turns all of this off.
+- **Browser work only when seen:** the browser works only while the monitor shows it or the
+  phone shows the preview. Otherwise its page is made inactive (GeckoView stops drawing it and
+  slows its timers), the virtual display stops producing frames, and GeckoView may pause in the
+  background like any app. Frames are taken from the virtual display at most 60 times a second,
+  30 with **Save battery** or when the phone is warm, 15 when it is hot (Android's thermal
+  status), always ending with the latest frame. Each frame is copied once; the pointer is drawn
+  over a small saved patch of the pixels under it.
 - **Sending only what changed:** the DisplayLink output keeps a copy of the last frame it sent
   and compares each new frame with it in 32×32 tiles (`tile_diff.h`), within the regions the
   source reports as changed when it knows them. Only changed tiles are copied and sent, as at
@@ -290,9 +301,11 @@ key and `authorized_keys`, so your `~/.ssh` is never touched.
 ## Troubleshooting
 
 The line under the preview counts frames rendered, shown and dropped. **Copy diagnostics**
-copies the session state, per-stage timings (mouse queueing, drawing, each output), the
-app's thread stacks, terminal counters and its recent warnings, for when there is no adb
-to read logs. **Save a screenshot of the monitor** writes exactly what is sent to the monitor
+copies the session state, per-stage timings (mouse queueing, drawing, each output), frames
+per second, CPU time per browser frame, the CPU used by LinkDesk's processes since the previous
+report, Android's thermal status, the app's thread stacks, terminal counters and its recent
+warnings, for when there is no adb to read logs. Gecko's page processes run as isolated users,
+so their CPU use cannot be read. **Save a screenshot of the monitor** writes exactly what is sent to the monitor
 to Downloads/LinkDesk. If the monitor shows leftover text or cursor trails, turn on
 **Redraw the whole screen every frame**.
 

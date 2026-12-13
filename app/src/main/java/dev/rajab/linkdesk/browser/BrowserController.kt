@@ -6,6 +6,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.rajab.linkdesk.display.FrameSink
+import dev.rajab.linkdesk.display.FrameRatePolicy
 import dev.rajab.linkdesk.display.FrameSize
 import dev.rajab.linkdesk.input.MouseSample
 import dev.rajab.linkdesk.screen.VirtualScreen
@@ -31,6 +32,13 @@ class BrowserController(private val context: Context, private val sink: FrameSin
     val session: StateFlow<BrowserSession?> = _session.asStateFlow()
 
     private var size = FrameSize(1920, 1080)
+
+    // Whether anyone can see the page: on the monitor, or in the phone's preview.
+    private var visible = true
+
+    // The frame-rate limit now (lowered when the phone is hot) and the one the user chose.
+    private var maxFps = FrameRatePolicy.NORMAL_FPS
+    private var chosenFps = FrameRatePolicy.NORMAL_FPS
     private var screen: VirtualScreen? = null
     private var window: BrowserWindow? = null
     private var input: WindowInput? = null
@@ -53,6 +61,26 @@ class BrowserController(private val context: Context, private val sink: FrameSin
         _session.value = null
         screen?.close()
         screen = null
+    }
+
+    /**
+     * While nobody can see the page, it is made inactive (GeckoView stops drawing it and slows its
+     * timers), the virtual display stops producing frames, and Gecko may pause in the background.
+     */
+    fun setVisible(isVisible: Boolean) {
+        if (isVisible == visible) return
+        visible = isVisible
+        applyVisibility()
+    }
+
+    /**
+     * Frames are taken at most [effectiveFps] times a second, from now on. [chosenFps] also limits
+     * how often Gecko draws, which it reads only when the browser engine starts.
+     */
+    fun setFrameRateLimits(effectiveFps: Int, chosenFps: Int) {
+        maxFps = effectiveFps
+        this.chosenFps = chosenFps
+        screen?.maxFps = effectiveFps
     }
 
     fun setSize(newSize: FrameSize) {
@@ -80,7 +108,7 @@ class BrowserController(private val context: Context, private val sink: FrameSin
     }
 
     private fun start(): BrowserSession {
-        val newScreen = VirtualScreen(context, sink, size)
+        val newScreen = VirtualScreen(context, sink, size).apply { maxFps = this@BrowserController.maxFps }
         val browser = BrowserSession(runtime())
         val newWindow = BrowserWindow(context, newScreen.display, browser, onOpen = ::open)
         newWindow.show()
@@ -88,12 +116,20 @@ class BrowserController(private val context: Context, private val sink: FrameSin
         window = newWindow
         input = WindowInput(newScreen) { newWindow.window?.decorView }
         _session.value = browser
+        applyVisibility()
         return browser
+    }
+
+    private fun applyVisibility() {
+        val browser = _session.value ?: return
+        browser.session.setActive(visible)
+        screen?.setPaused(!visible)
+        stayInForeground.update()
     }
 
     private fun runtime(): GeckoRuntime = runtime ?: GeckoRuntime.create(
         context,
-        DesktopProfile.apply(GeckoRuntimeSettings.Builder(), context.filesDir, size)
+        DesktopProfile.apply(GeckoRuntimeSettings.Builder(), context.filesDir, size, chosenFps)
             .consoleOutput(false)
             // Each site in its own content process (site isolation), as in desktop Firefox.
             .fissionEnabled(true)
@@ -122,7 +158,8 @@ class BrowserController(private val context: Context, private val sink: FrameSin
     /**
      * When LinkDesk leaves the phone's screen, GeckoView treats the page as unseen: it lets Android
      * kill its GPU and media processes and only restarts them once LinkDesk is back, freezing the
-     * page. The monitor still shows it, so while a page is open this cancels Gecko's pause.
+     * page. While a page is open and someone can see it on the monitor, this cancels Gecko's pause;
+     * an unseen page is left to pause, so it costs nothing in the background.
      *
      * Gecko counts pauses and acts only on the first pause and the last resume, so each extra
      * resume here is matched by a pause later. Added after GeckoRuntime's own observer, this one
@@ -130,15 +167,29 @@ class BrowserController(private val context: Context, private val sink: FrameSin
      */
     private inner class StayInForeground : DefaultLifecycleObserver {
         private var holding = false
+        private var appInBackground = false
 
         override fun onPause(owner: LifecycleOwner) {
-            if (_session.value != null && !holding) {
-                GeckoThread.onResume()
-                holding = true
-            }
+            appInBackground = true
+            update()
         }
 
-        override fun onResume(owner: LifecycleOwner) = release()
+        override fun onResume(owner: LifecycleOwner) {
+            appInBackground = false
+            update()
+        }
+
+        /** Holds Gecko in the foreground exactly while LinkDesk is in the background and the page is seen. */
+        fun update() {
+            val hold = appInBackground && visible && _session.value != null
+            if (hold && !holding) {
+                GeckoThread.onResume()
+                holding = true
+            } else if (!hold && holding) {
+                GeckoThread.onPause()
+                holding = false
+            }
+        }
 
         fun release() {
             if (holding) {

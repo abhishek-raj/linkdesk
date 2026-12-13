@@ -40,6 +40,11 @@ class SurfacePreviewSink : FrameSink, SurfaceHolder.Callback {
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val destination = Rect()
 
+    private val _visible = MutableStateFlow(false)
+
+    /** Whether a preview surface is attached, i.e. the phone shows the preview. */
+    val visible: StateFlow<Boolean> = _visible.asStateFlow()
+
     private val _stats = MutableStateFlow(PreviewStats())
     val stats: StateFlow<PreviewStats> = _stats.asStateFlow()
     private var lastContentCheckAt = 0L
@@ -81,13 +86,17 @@ class SurfacePreviewSink : FrameSink, SurfaceHolder.Callback {
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         synchronized(lock) { this.holder = holder }
+        _visible.value = true
         onFrameWanted?.invoke()
     }
 
     // Holding the lock here guarantees no frame is mid-draw when the surface goes away.
     // A late callback from an old preview must not detach the current one.
     override fun surfaceDestroyed(holder: SurfaceHolder) = synchronized(lock) {
-        if (this.holder === holder) this.holder = null
+        if (this.holder === holder) {
+            this.holder = null
+            _visible.value = false
+        }
     }
 
     private fun draw(frame: Bitmap, stats: PreviewStats): PreviewStats {

@@ -22,6 +22,7 @@ class SettingsRepository(private val preferences: SharedPreferences) {
             val monitorMode = settings.monitorMode
             if (monitorMode == null) remove(KEY_MONITOR_MODE) else putString(KEY_MONITOR_MODE, monitorMode.serialize())
             putBoolean(KEY_FULL_REDRAW, settings.fullRedraw)
+            putBoolean(KEY_SAVE_BATTERY, settings.saveBattery)
         }
         _settings.value = settings
     }
@@ -37,6 +38,7 @@ class SettingsRepository(private val preferences: SharedPreferences) {
             outputHeightPx = preferences.getInt(KEY_OUTPUT_HEIGHT, defaults.outputHeightPx),
             monitorMode = preferences.getString(KEY_MONITOR_MODE, null)?.let(DisplayMode::parse),
             fullRedraw = preferences.getBoolean(KEY_FULL_REDRAW, defaults.fullRedraw),
+            saveBattery = preferences.getBoolean(KEY_SAVE_BATTERY, defaults.saveBattery),
         )
     }
 
@@ -49,5 +51,6 @@ class SettingsRepository(private val preferences: SharedPreferences) {
         const val KEY_OUTPUT_HEIGHT = "output_height_px"
         const val KEY_MONITOR_MODE = "monitor_mode"
         const val KEY_FULL_REDRAW = "full_redraw"
+        const val KEY_SAVE_BATTERY = "save_battery"
     }
 }

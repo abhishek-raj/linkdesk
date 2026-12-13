@@ -2,12 +2,15 @@ package dev.rajab.linkdesk
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.PowerManager
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.rajab.linkdesk.browser.BrowserController
+import dev.rajab.linkdesk.diagnostics.CpuMeter
 import dev.rajab.linkdesk.diagnostics.EventLog
 import dev.rajab.linkdesk.display.CompositeFrameSink
+import dev.rajab.linkdesk.display.FrameRatePolicy
 import dev.rajab.linkdesk.display.ScreenshotSink
 import dev.rajab.linkdesk.display.ContentSource
 import dev.rajab.linkdesk.display.SourceSwitch
@@ -25,7 +28,10 @@ import dev.rajab.linkdesk.ssh.SshConnector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
@@ -81,6 +87,21 @@ class AppContainer(context: Context) {
     /** Recent key events and routing changes seen by the input capture service. */
     val inputLog = EventLog()
 
+    private val powerManager = context.getSystemService(PowerManager::class.java)
+    private val _thermalStatus = MutableStateFlow(powerManager.currentThermalStatus)
+
+    /** Android's thermal status (PowerManager.THERMAL_STATUS_*), updated by Android as it changes. */
+    val thermalStatus: StateFlow<Int> = _thermalStatus.asStateFlow()
+
+    /** The browser's frame-rate limit now: the user's choice, lowered while the phone is hot. */
+    val frameRateLimit: StateFlow<Int> =
+        combine(settingsRepository.settings, thermalStatus) { settings, thermal ->
+            FrameRatePolicy.maxFps(settings.saveBattery, thermal)
+        }.stateIn(appScope, SharingStarted.Eagerly, FrameRatePolicy.NORMAL_FPS)
+
+    // Set by quit(); the next time LinkDesk is opened, monitor output is turned back on.
+    private var quit = false
+
     init {
         previewSink.onFrameWanted = ::redrawActiveSource
         displayLink.onFrameWanted = ::redrawActiveSource
@@ -121,6 +142,18 @@ class AppContainer(context: Context) {
                 session is SessionState.Connected || page != null
             }.distinctUntilChanged().collect { showingContent -> if (showingContent) displayLink.recheck() }
         }
+        appScope.launch {
+            // The browser works only while someone can see it: on the monitor or in the preview.
+            combine(sourceSwitch.active, displayLink.activeSize, previewSink.visible) { source, monitor, preview ->
+                source == ContentSource.BROWSER && (monitor != null || preview)
+            }.distinctUntilChanged().collect(browser::setVisible)
+        }
+        appScope.launch {
+            combine(frameRateLimit, settingsRepository.settings) { limit, settings ->
+                limit to FrameRatePolicy.maxFps(settings.saveBattery, PowerManager.THERMAL_STATUS_NONE)
+            }.distinctUntilChanged().collect { (limit, chosen) -> browser.setFrameRateLimits(limit, chosen) }
+        }
+        powerManager.addThermalStatusListener { status -> _thermalStatus.value = status }
         displayLink.start()
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {
@@ -138,6 +171,26 @@ class AppContainer(context: Context) {
     /** When this build was installed, to tell which build a diagnostics report comes from. */
     val installedAt: Long get() = packageInfo.lastUpdateTime
 
+    /**
+     * Stops everything LinkDesk does until it is opened again: the browser, the terminal session,
+     * monitor output and keyboard and mouse capture. The accessibility service stays enabled but idle.
+     */
+    fun quit() {
+        quit = true
+        inputCapture.setCaptureRequested(false)
+        browser.close()
+        sourceSwitch.select(ContentSource.TERMINAL)
+        sessionManager.disconnect()
+        displayLink.setEnabled(false)
+    }
+
+    /** Undoes [quit] when LinkDesk is opened again. */
+    fun onOpened() {
+        if (!quit) return
+        quit = false
+        displayLink.setEnabled(true)
+    }
+
     /** Saves what the monitor currently shows; see [ScreenshotSink]. */
     fun captureScreen(onSaved: (String?) -> Unit) {
         screenshotSink.captureNext(onSaved)
@@ -145,6 +198,26 @@ class AppContainer(context: Context) {
     }
 
     fun cancelScreenCapture(onSaved: (String?) -> Unit): Boolean = screenshotSink.cancel(onSaved)
+
+    private val cpuMeter = CpuMeter { activityManager.runningAppProcesses.orEmpty().map { it.pid } }
+
+    /** CPU used by LinkDesk's processes since the previous report. */
+    fun cpuSummary(): String = cpuMeter.summary()
+
+    /** Android's thermal status and how close the phone is to throttling (1.0 = throttling). */
+    fun thermalSummary(): String {
+        val status = when (thermalStatus.value) {
+            PowerManager.THERMAL_STATUS_NONE -> "none"
+            PowerManager.THERMAL_STATUS_LIGHT -> "light"
+            PowerManager.THERMAL_STATUS_MODERATE -> "moderate"
+            PowerManager.THERMAL_STATUS_SEVERE -> "severe"
+            PowerManager.THERMAL_STATUS_CRITICAL -> "critical"
+            else -> "emergency or shutdown"
+        }
+        val headroom = powerManager.getThermalHeadroom(THERMAL_FORECAST_SECONDS)
+        val forecast = if (headroom.isNaN()) "unknown" else "%.2f".format(headroom)
+        return "status $status, headroom in ${THERMAL_FORECAST_SECONDS}s $forecast, browser limit ${frameRateLimit.value} fps"
+    }
 
     /** This app's processes (GeckoView adds its own) and how important Android considers each. */
     fun processSummary(): String = activityManager.runningAppProcesses.orEmpty()
@@ -156,5 +229,9 @@ class AppContainer(context: Context) {
             // GeckoView must be called on the main thread; this may run on a surface or output thread.
             ContentSource.BROWSER -> appScope.launch { browser.requestRedraw() }
         }
+    }
+
+    private companion object {
+        const val THERMAL_FORECAST_SECONDS = 10
     }
 }

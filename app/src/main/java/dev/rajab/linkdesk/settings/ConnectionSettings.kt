@@ -16,6 +16,8 @@ data class ConnectionSettings(
     val monitorMode: DisplayMode? = null,
     /** Troubleshooting: redraw and send the whole screen every frame. */
     val fullRedraw: Boolean = false,
+    /** Limit the browser to 30 frames a second instead of 60, for less heat and battery use. */
+    val saveBattery: Boolean = false,
 ) {
     val target: SshTarget get() = SshTarget(host, port, username)
 

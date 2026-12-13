@@ -97,6 +97,14 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setFullRedraw(enabled: Boolean) = container.settingsRepository.save(settings.value.copy(fullRedraw = enabled))
 
+    fun setSaveBattery(enabled: Boolean) = container.settingsRepository.save(settings.value.copy(saveBattery = enabled))
+
+    /** The browser's frame-rate limit now, lowered from the user's choice while the phone is hot. */
+    val frameRateLimit: StateFlow<Int> = container.frameRateLimit
+
+    /** Stops the browser, terminal, monitor output and capture until LinkDesk is opened again. */
+    fun quit() = container.quit()
+
     /** Saves the monitor's mode (null: automatic), which switches the monitor if it is on. */
     fun setMonitorMode(mode: DisplayMode?) = container.settingsRepository.save(settings.value.copy(monitorMode = mode))
 
@@ -128,6 +136,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 "displaylink adapter: ${container.displayLink.adapterSummary()}\n" +
                 "displaylink frames: ${container.displayLink.frameSummary()}\n" +
                 "processes=${container.processSummary()}\n" +
+                "cpu=${container.cpuSummary()}\n" +
+                "thermal=${container.thermalSummary()}\n" +
                 "input log:\n${container.inputLog.dump()}",
         )
     }

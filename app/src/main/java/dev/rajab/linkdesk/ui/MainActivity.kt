@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+        container.onOpened()
         handleUsbIntent(intent)
         setContent {
             LinkDeskTheme {
@@ -39,6 +40,10 @@ class MainActivity : ComponentActivity() {
                     previewSink = container.previewSink,
                     onOpenAccessibilitySettings = {
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    },
+                    onQuit = {
+                        viewModel.quit()
+                        finishAndRemoveTask()
                     },
                 )
             }

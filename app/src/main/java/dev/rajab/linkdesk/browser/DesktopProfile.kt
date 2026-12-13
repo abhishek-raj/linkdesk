@@ -1,5 +1,6 @@
 package dev.rajab.linkdesk.browser
 
+import dev.rajab.linkdesk.display.FrameRatePolicy
 import dev.rajab.linkdesk.display.FrameSize
 import org.mozilla.geckoview.GeckoRuntimeSettings
 import java.io.File
@@ -19,7 +20,7 @@ internal object DesktopProfile {
     private const val DENSITY = 1.0f
 
     /** Gecko preferences, which GeckoView only accepts through a config file. */
-    val prefs: Map<String, Int> = linkedMapOf(
+    fun prefs(frameRate: Int): Map<String, Int> = linkedMapOf(
         // CSS `(pointer: fine)` and `(hover: hover)`: a mouse rather than a finger.
         "ui.primaryPointerCapabilities" to (POINTER_FINE or POINTER_HOVER),
         "ui.allPointerCapabilities" to (POINTER_FINE or POINTER_HOVER),
@@ -28,16 +29,27 @@ internal object DesktopProfile {
         "dom.maxtouchpoints.testing.value" to 0,
         // Scrollbars that stay visible instead of mobile overlay scrollbars.
         "ui.useOverlayScrollbars" to 0,
-    )
-
-    fun configYaml(): String = buildString {
-        appendLine("prefs:")
-        prefs.forEach { (name, value) -> appendLine("  $name: $value") }
+    ).apply {
+        // How often Gecko draws, animations included; -1 follows the display.
+        if (frameRate < FrameRatePolicy.NORMAL_FPS) put("layout.frame_rate", frameRate)
     }
 
-    /** [screen] is reported to pages as the screen size; it stays fixed until the app restarts. */
-    fun apply(builder: GeckoRuntimeSettings.Builder, configDir: File, screen: FrameSize): GeckoRuntimeSettings.Builder {
-        val config = File(configDir, "geckoview-config.yaml").apply { writeText(configYaml()) }
+    fun configYaml(frameRate: Int): String = buildString {
+        appendLine("prefs:")
+        prefs(frameRate).forEach { (name, value) -> appendLine("  $name: $value") }
+    }
+
+    /**
+     * [screen] is reported to pages as the screen size, and Gecko draws at most [frameRate] times a
+     * second; both stay fixed until the app restarts.
+     */
+    fun apply(
+        builder: GeckoRuntimeSettings.Builder,
+        configDir: File,
+        screen: FrameSize,
+        frameRate: Int,
+    ): GeckoRuntimeSettings.Builder {
+        val config = File(configDir, "geckoview-config.yaml").apply { writeText(configYaml(frameRate)) }
         return builder
             .configFilePath(config.absolutePath)
             .displayDensityOverride(DENSITY)

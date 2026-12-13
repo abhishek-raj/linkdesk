@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rajab.linkdesk.R
 import dev.rajab.linkdesk.browser.BrowserSession
 import dev.rajab.linkdesk.display.ContentSource
+import dev.rajab.linkdesk.display.FrameRatePolicy
 import dev.rajab.linkdesk.display.DisplayMode
 import dev.rajab.linkdesk.display.SurfacePreviewSink
 import dev.rajab.linkdesk.displaylink.DisplayLinkState
@@ -66,8 +67,10 @@ fun MainScreen(
     viewModel: MainViewModel,
     previewSink: SurfacePreviewSink,
     onOpenAccessibilitySettings: () -> Unit,
+    onQuit: () -> Unit,
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val frameRateLimit by viewModel.frameRateLimit.collectAsStateWithLifecycle()
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
     val captureActive by viewModel.captureActive.collectAsStateWithLifecycle()
     val serviceConnected by viewModel.inputServiceConnected.collectAsStateWithLifecycle()
@@ -88,7 +91,14 @@ fun MainScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onQuit) { Text(stringResource(R.string.action_quit)) }
+            }
             SectionCard(stringResource(R.string.monitor_title)) {
                 SourceSection(contentSource, onSelect = viewModel::selectSource)
                 DisplayLinkSection(
@@ -99,6 +109,11 @@ fun MainScreen(
                     onModeChange = viewModel::setMonitorMode,
                     onRequestPermission = viewModel::requestDisplayLinkPermission,
                     onRescan = viewModel::rescanDisplayLink,
+                )
+                SaveBatterySection(
+                    saveBattery = settings.saveBattery,
+                    frameRateLimit = frameRateLimit,
+                    onChange = viewModel::setSaveBattery,
                 )
                 val frameSize = displaySize ?: settings.outputSize
                 FramePreview(previewSink, frameSize.width, frameSize.height)
@@ -195,6 +210,26 @@ private fun TextSizeControl(textSizePx: Int, session: SessionState, onChange: (I
             stringResource(R.string.text_size_grid, session.columns, session.rows),
             style = MaterialTheme.typography.bodySmall,
         )
+    }
+}
+
+@Composable
+private fun SaveBatterySection(saveBattery: Boolean, frameRateLimit: Int, onChange: (Boolean) -> Unit) {
+    val chosen = if (saveBattery) FrameRatePolicy.SAVE_BATTERY_FPS else FrameRatePolicy.NORMAL_FPS
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.save_battery_switch), modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            Switch(checked = saveBattery, onCheckedChange = onChange)
+        }
+        Text(stringResource(R.string.save_battery_hint), style = MaterialTheme.typography.bodySmall)
+        if (frameRateLimit < chosen) {
+            Text(
+                stringResource(R.string.thermal_limited, frameRateLimit),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
     }
 }
 
