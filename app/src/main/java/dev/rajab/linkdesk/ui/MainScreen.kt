@@ -74,6 +74,7 @@ fun MainScreen(
     previewSink: SurfacePreviewSink,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenTouchpad: () -> Unit,
+    onOpenPermissions: () -> Unit,
     onQuit: () -> Unit,
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -105,6 +106,7 @@ fun MainScreen(
                     style = MaterialTheme.typography.headlineMedium,
                     modifier = Modifier.weight(1f),
                 )
+                TextButton(onClick = onOpenPermissions) { Text(stringResource(R.string.permissions_title)) }
                 TextButton(onClick = onQuit) { Text(stringResource(R.string.action_quit)) }
             }
             SectionCard(stringResource(R.string.monitor_title)) {

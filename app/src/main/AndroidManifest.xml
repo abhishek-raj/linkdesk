@@ -35,6 +35,11 @@
         </activity>
 
         <activity
+            android:name=".ui.PermissionsActivity"
+            android:exported="false"
+            android:label="@string/permissions_title" />
+
+        <activity
             android:name=".ui.TouchpadActivity"
             android:exported="false"
             android:label="@string/touchpad_title"

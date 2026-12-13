@@ -1,15 +1,12 @@
 package dev.rajab.linkdesk.ui
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.hardware.usb.UsbManager
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -22,14 +19,12 @@ class MainActivity : ComponentActivity() {
         viewModelFactory { initializer { MainViewModel(container) } }
     }
 
-    // The capture notification is the touch-reachable way to release a captured mouse.
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        // Permissions are offered once, on a welcome page; later from the Permissions page only.
+        if (savedInstanceState == null && !PermissionsActivity.welcomed(this)) {
+            startActivity(PermissionsActivity.intent(this, welcome = true))
         }
         container.onOpened()
         handleUsbIntent(intent)
@@ -42,6 +37,7 @@ class MainActivity : ComponentActivity() {
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     },
                     onOpenTouchpad = { startActivity(Intent(this, TouchpadActivity::class.java)) },
+                    onOpenPermissions = { startActivity(PermissionsActivity.intent(this)) },
                     onQuit = {
                         viewModel.quit()
                         finishAndRemoveTask()

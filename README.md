@@ -79,11 +79,17 @@ include the SDK's `LICENSE` and `NOTICE` (it contains Mbed TLS, Apache-2.0), and
 
 ## Use
 
+On first start, LinkDesk shows what each feature needs (accessibility for keyboard and mouse
+capture, notifications for the capture notice, USB access for the monitor) with buttons to
+allow each. The **Permissions** page at the top of the app shows the same at any time, and
+explains Android's "restricted settings" step for apps not installed from Google Play.
+
 1. Open LinkDesk and copy **This app's SSH key**. Append it to `~/.ssh/authorized_keys` on
    the server (in Termux: `echo '<key>' >> ~/.ssh/authorized_keys`), and start `sshd`.
 2. Connect. The defaults (`127.0.0.1:8022`) reach Termux on the same phone; Termux accepts
    any username.
-3. Turn on **LinkDesk input capture** in Android's Accessibility settings.
+3. Turn on **LinkDesk input capture** in Android's Accessibility settings (the Permissions
+   page links there).
 4. Switch on **Send external keyboard and mouse to LinkDesk**. Keyboard and mouse now
    drive the terminal (or the browser), even when another app is in front. The touchscreen and the phone's
    own buttons are never captured.
