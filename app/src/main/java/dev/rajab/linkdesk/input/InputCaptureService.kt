@@ -6,9 +6,14 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.input.InputManager
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
 import dev.rajab.linkdesk.LinkDeskApplication
 import dev.rajab.linkdesk.diagnostics.EventLog
@@ -39,6 +44,30 @@ class InputCaptureService : AccessibilityService() {
     private var keysPassedThrough = 0
     private val keyRouter = KeyRouter()
     private var scope: CoroutineScope? = null
+    private val handler = Handler(Looper.getMainLooper())
+
+    // Captured keys never reach a window, so Android does not auto-repeat them; this does.
+    private val keyRepeater = KeyRepeater<KeyEvent>(
+        scheduler = object : KeyRepeater.Scheduler {
+            override fun schedule(delayMs: Long, task: Runnable) {
+                handler.postDelayed(task, delayMs)
+            }
+
+            override fun cancel(task: Runnable) = handler.removeCallbacks(task)
+        },
+        timeoutMs = { ViewConfiguration.getKeyRepeatTimeout().toLong() },
+        delayMs = { ViewConfiguration.getKeyRepeatDelay().toLong() },
+    ) { event, repeatCount ->
+        // Android marks the first repeat of a held key as a long press.
+        val flags = if (repeatCount == 1) event.flags or KeyEvent.FLAG_LONG_PRESS else event.flags
+        if (capturing) input.onKey(KeyEvent.changeTimeRepeat(event, SystemClock.uptimeMillis(), repeatCount, flags))
+    }
+
+    private val deviceListener = object : InputManager.InputDeviceListener {
+        override fun onInputDeviceAdded(deviceId: Int) = Unit
+        override fun onInputDeviceChanged(deviceId: Int) = Unit
+        override fun onInputDeviceRemoved(deviceId: Int) = keyRepeater.onDeviceRemoved(deviceId)
+    }
 
     // Main thread only, like every accessibility callback.
     private var capturing = false
@@ -58,6 +87,7 @@ class InputCaptureService : AccessibilityService() {
         log = container.inputLog
         log.add("service connected")
         registerReceiver(releaseReceiver, IntentFilter(CaptureNotifier.ACTION_RELEASE_CAPTURE), RECEIVER_NOT_EXPORTED)
+        getSystemService(InputManager::class.java).registerInputDeviceListener(deviceListener, handler)
         capture.onServiceConnectionChanged(true)
 
         scope = MainScope().apply {
@@ -75,6 +105,7 @@ class InputCaptureService : AccessibilityService() {
         val consumed = when (event.action) {
             KeyEvent.ACTION_DOWN -> onKeyDown(event, external)
             KeyEvent.ACTION_UP -> keyRouter.onKeyUp(event.deviceId, event.keyCode).also { consumed ->
+                keyRepeater.onKeyUp(event.deviceId)
                 // Pages need key releases too, e.g. to stop a held arrow key.
                 if (consumed && capturing && !event.isFromSource(InputDevice.SOURCE_MOUSE)) input.onKey(event)
             }
@@ -121,6 +152,7 @@ class InputCaptureService : AccessibilityService() {
 
     private fun onKeyDown(event: KeyEvent, external: Boolean): Boolean {
         if (external && event.repeatCount == 0 && CaptureHotkey.matches(event)) {
+            keyRepeater.stop()
             keyRouter.onKeyDown(event.deviceId, event.keyCode, repeatCount = 0, capture = true)
             log.add("hotkey pressed while capturing=$capturing; keys since last entry: captured=$keysCaptured passed=$keysPassedThrough")
             keysCaptured = 0
@@ -130,8 +162,13 @@ class InputCaptureService : AccessibilityService() {
         }
         val consume = keyRouter.onKeyDown(event.deviceId, event.keyCode, event.repeatCount, capturing && external)
         // A mouse's side buttons arrive as BACK/FORWARD keys; swallow them without typing.
-        if (consume && capturing && !event.isFromSource(InputDevice.SOURCE_MOUSE)) {
-            input.onKey(event)
+        val delivered = consume && capturing && !event.isFromSource(InputDevice.SOURCE_MOUSE)
+        if (delivered) input.onKey(event)
+        when {
+            // Should Android ever repeat captured keys itself, let it.
+            event.repeatCount > 0 -> keyRepeater.stop()
+            delivered -> keyRepeater.onKeyDown(event.deviceId, event.keyCode, KeyEvent(event), repeats(event.keyCode))
+            else -> keyRepeater.stop()
         }
         return consume
     }
@@ -151,6 +188,7 @@ class InputCaptureService : AccessibilityService() {
                 "motionSources=0x${Integer.toHexString(applied?.motionEventSources ?: -1)}",
         )
 
+        if (!routing.captureInput) keyRepeater.stop()
         if (capturing && !routing.captureInput) input.releasePointer()
         mouseButtons = 0
         capturing = routing.captureInput
@@ -162,10 +200,19 @@ class InputCaptureService : AccessibilityService() {
         log.add("service disconnected")
         scope = null
         activeScope.cancel()
+        keyRepeater.stop()
+        getSystemService(InputManager::class.java).unregisterInputDeviceListener(deviceListener)
         unregisterReceiver(releaseReceiver)
         notifier.hide()
         if (capturing) input.releasePointer()
         capturing = false
         capture.onServiceConnectionChanged(false)
+    }
+
+    /** Modifier and lock keys do not repeat, as on desktop systems. */
+    private fun repeats(keyCode: Int) = !KeyEvent.isModifierKey(keyCode) && keyCode !in LOCK_KEYS
+
+    private companion object {
+        val LOCK_KEYS = setOf(KeyEvent.KEYCODE_CAPS_LOCK, KeyEvent.KEYCODE_NUM_LOCK, KeyEvent.KEYCODE_SCROLL_LOCK)
     }
 }

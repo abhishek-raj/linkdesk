@@ -141,7 +141,9 @@ Design notes:
 - **Input capture** uses an accessibility service: it sees key events before apps and, on
   Android 14+, can consume mouse events. Key filtering is enabled only while a session is
   connected, and mouse interception only while capture is on. `KeyRouter` keeps every
-  app's key stream well-formed when capture toggles mid-keypress.
+  app's key stream well-formed when capture toggles mid-keypress. Android auto-repeats only
+  keys it delivers to a window, so `KeyRepeater` repeats a held captured key itself, at the
+  system's key-repeat delay and rate.
 - **Pointer** position is tracked from Android's relative mouse movement, so it is not
   limited by where the phone's own cursor stops at the screen edge. The phone may still
   show its cursor; clicks never reach phone apps while capture is on.

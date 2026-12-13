@@ -210,23 +210,26 @@ class BrowserWindow(
         val ctrl = event.isCtrlPressed
         val alt = event.isAltPressed
         val key = event.keyCode
+        // A held shortcut acts once (its repeats are still kept from the page), except find-next,
+        // which steps through the matches like on desktop browsers.
+        val once = { action: () -> Unit -> if (event.repeatCount == 0) action() }
         when {
             (ctrl && key == KeyEvent.KEYCODE_L) || (alt && key == KeyEvent.KEYCODE_D) || key == KeyEvent.KEYCODE_F6 ->
-                focusAddress()
-            alt && key == KeyEvent.KEYCODE_DPAD_LEFT -> browser.goBack()
-            alt && key == KeyEvent.KEYCODE_DPAD_RIGHT -> browser.goForward()
-            alt && key == KeyEvent.KEYCODE_MOVE_HOME -> browser.goHome()
-            key == KeyEvent.KEYCODE_F5 || (ctrl && key == KeyEvent.KEYCODE_R) -> browser.reload()
-            ctrl && key == KeyEvent.KEYCODE_F -> findBar.open()
+                once { focusAddress() }
+            alt && key == KeyEvent.KEYCODE_DPAD_LEFT -> once { browser.goBack() }
+            alt && key == KeyEvent.KEYCODE_DPAD_RIGHT -> once { browser.goForward() }
+            alt && key == KeyEvent.KEYCODE_MOVE_HOME -> once { browser.goHome() }
+            key == KeyEvent.KEYCODE_F5 || (ctrl && key == KeyEvent.KEYCODE_R) -> once { browser.reload() }
+            ctrl && key == KeyEvent.KEYCODE_F -> once { findBar.open() }
             key == KeyEvent.KEYCODE_F3 || (ctrl && key == KeyEvent.KEYCODE_G) ->
                 findBar.findNext(backwards = event.isShiftPressed)
-            key == KeyEvent.KEYCODE_ESCAPE && findBar.isOpen -> findBar.close()
-            key == KeyEvent.KEYCODE_ESCAPE && browser.page.value.fullScreen -> browser.exitFullScreen()
-            key == KeyEvent.KEYCODE_ESCAPE && address.hasFocus() -> {
+            key == KeyEvent.KEYCODE_ESCAPE && findBar.isOpen -> once { findBar.close() }
+            key == KeyEvent.KEYCODE_ESCAPE && browser.page.value.fullScreen -> once { browser.exitFullScreen() }
+            key == KeyEvent.KEYCODE_ESCAPE && address.hasFocus() -> once {
                 address.setText(BrowserHome.displayed(browser.page.value.url))
                 focusPage()
             }
-            key == KeyEvent.KEYCODE_F11 -> {
+            key == KeyEvent.KEYCODE_F11 -> once {
                 toolbarHidden = !toolbarHidden
                 updateToolbarVisibility()
             }
