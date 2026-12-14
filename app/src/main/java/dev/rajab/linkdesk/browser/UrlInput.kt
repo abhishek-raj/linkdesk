@@ -13,6 +13,6 @@ object UrlInput {
         if (input.isEmpty()) return null
         if (SCHEME.containsMatchIn(input) && !input.contains(' ')) return input
         val looksLikeHost = !input.contains(' ') && (input.contains('.') || input.startsWith("localhost"))
-        return if (looksLikeHost) "https://$input" else SEARCH_URL + URLEncoder.encode(input, Charsets.UTF_8)
+        return if (looksLikeHost) "https://$input" else SEARCH_URL + URLEncoder.encode(input, "UTF-8")
     }
 }

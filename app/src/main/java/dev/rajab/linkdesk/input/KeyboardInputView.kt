@@ -2,22 +2,48 @@ package dev.rajab.linkdesk.input
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.SystemClock
 import android.text.InputType
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 
 /**
- * An invisible view that the phone's keyboard types into. Like Termux's terminal, it asks for raw
- * key input (no suggestions or composing) and passes everything on to [keyboard] at once.
+ * An invisible view that the phone's keyboard types into, and that holds a captured physical
+ * mouse. Like Termux's terminal, it asks for raw key input (no suggestions or composing) and
+ * passes everything on to [keyboard] at once. Android sends captured mouse events to the focused
+ * view, so the same view holds both.
  */
 @SuppressLint("ViewConstructor")
-class KeyboardInputView(context: Context, private val keyboard: OnScreenKeyboard) : View(context) {
+class KeyboardInputView(
+    context: Context,
+    private val keyboard: OnScreenKeyboard,
+    private val mouse: CapturedMouse,
+    private val onMouseCaptureChanged: (Boolean) -> Unit,
+) : View(context) {
     init {
         isFocusable = true
         isFocusableInTouchMode = true
+    }
+
+    /** Takes the physical mouse, if the window has focus; Android releases it when focus goes. */
+    fun captureMouse() {
+        requestFocus()
+        if (hasWindowFocus()) requestPointerCapture()
+    }
+
+    override fun onCapturedPointerEvent(event: MotionEvent): Boolean {
+        mouse.onEvent(event)
+        return true
+    }
+
+    override fun onPointerCaptureChange(hasCapture: Boolean) {
+        super.onPointerCaptureChange(hasCapture)
+        if (!hasCapture) mouse.onCaptureLost(SystemClock.uptimeMillis())
+        onMouseCaptureChanged(hasCapture)
     }
 
     override fun onCheckIsTextEditor() = true

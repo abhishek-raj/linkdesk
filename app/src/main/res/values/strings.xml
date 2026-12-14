@@ -82,7 +82,14 @@
     <string name="action_open_app_info">Open app info</string>
     <string name="action_open_notification_settings">Open notification settings</string>
     <string name="action_continue">Continue</string>
-    <string name="touchpad_hint">No keyboard or mouse? Use the phone as a touchpad and keyboard. No accessibility access needed.</string>
+    <string name="touchpad_hint">No keyboard or mouse? Use the phone as a touchpad and keyboard. While it is open, it also takes a connected keyboard and mouse. No accessibility access needed.</string>
+    <string name="mouse_captured">The mouse controls the monitor. %1$s or Release gives it back to the phone.</string>
+    <string name="mouse_not_captured">A mouse is connected. Capture it to control the monitor (%1$s).</string>
+    <string name="action_capture_mouse">Capture mouse</string>
+    <string name="action_release_mouse">Release mouse</string>
+    <string name="capture_switch_keyboard">Send external keyboard to LinkDesk</string>
+    <string name="capture_mouse_needs_touchpad">Before Android 14, Android does not let LinkDesk take the mouse while other apps are open: open the touchpad and keyboard screen to use it.</string>
+    <string name="permission_capture_description_keyboard_only">Lets a physical keyboard control the monitor, even while you use other apps. Needs LinkDesk\'s accessibility service, which reads no screen content. Before Android 14 the mouse works on the touchpad screen instead.</string>
     <string name="action_open_touchpad">Open touchpad and keyboard</string>
     <string name="natural_scroll_switch">Natural scrolling (content follows two fingers)</string>
     <string name="touchpad_title">Touchpad and keyboard</string>

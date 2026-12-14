@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -63,6 +64,7 @@ import dev.rajab.linkdesk.display.DisplayMode
 import dev.rajab.linkdesk.display.SurfacePreviewSink
 import dev.rajab.linkdesk.displaylink.DisplayLinkState
 import dev.rajab.linkdesk.input.CaptureHotkey
+import dev.rajab.linkdesk.input.InputCaptureService
 import dev.rajab.linkdesk.session.SessionState
 import dev.rajab.linkdesk.settings.ConnectionSettings
 import dev.rajab.linkdesk.ssh.SshTarget
@@ -488,7 +490,10 @@ private fun CaptureSection(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.capture_switch), modifier = Modifier.weight(1f))
+            Text(
+                stringResource(if (InputCaptureService.MOUSE_CAPTURE_SUPPORTED) R.string.capture_switch else R.string.capture_switch_keyboard),
+                modifier = Modifier.weight(1f),
+            )
             Spacer(Modifier.width(8.dp))
             Switch(
                 checked = captureActive,
@@ -497,6 +502,9 @@ private fun CaptureSection(
             )
         }
         Text(stringResource(R.string.capture_hint, CaptureHotkey.LABEL), style = MaterialTheme.typography.bodySmall)
+        if (!InputCaptureService.MOUSE_CAPTURE_SUPPORTED) {
+            Text(stringResource(R.string.capture_mouse_needs_touchpad), style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
@@ -663,14 +671,15 @@ private fun TroubleshootingSection(fullRedraw: Boolean, onFullRedrawChange: (Boo
 @Composable
 private fun ScreenshotButton(viewModel: MainViewModel) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     TextButton(onClick = {
         scope.launch {
             val path = viewModel.saveScreenshot()
             val message = if (path != null) {
-                context.getString(R.string.screenshot_saved, path)
+                resources.getString(R.string.screenshot_saved, path)
             } else {
-                context.getString(R.string.screenshot_failed)
+                resources.getString(R.string.screenshot_failed)
             }
             Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }

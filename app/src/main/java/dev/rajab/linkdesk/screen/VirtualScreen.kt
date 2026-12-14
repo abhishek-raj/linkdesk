@@ -1,5 +1,6 @@
 package dev.rajab.linkdesk.screen
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -52,6 +53,8 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
 
     // Written on the main thread, read on the frame thread.
     @Volatile private var reader = newReader(initialSize)
+    // No flags (PRIVATE) is valid but not one of the named flags lint expects.
+    @SuppressLint("WrongConstant")
     private val virtualDisplay: VirtualDisplay = context.getSystemService(DisplayManager::class.java)
         .createVirtualDisplay(NAME, initialSize.width, initialSize.height, DENSITY_DPI, reader.surface, PRIVATE)
 

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.input.InputManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -15,6 +16,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
+import androidx.core.content.ContextCompat
 import dev.rajab.linkdesk.LinkDeskApplication
 import dev.rajab.linkdesk.diagnostics.EventLog
 import kotlinx.coroutines.CoroutineScope
@@ -86,7 +88,12 @@ class InputCaptureService : AccessibilityService() {
         notifier = CaptureNotifier(this)
         log = container.inputLog
         log.add("service connected")
-        registerReceiver(releaseReceiver, IntentFilter(CaptureNotifier.ACTION_RELEASE_CAPTURE), RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(
+            this,
+            releaseReceiver,
+            IntentFilter(CaptureNotifier.ACTION_RELEASE_CAPTURE),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         getSystemService(InputManager::class.java).registerInputDeviceListener(deviceListener, handler)
         capture.onServiceConnectionChanged(true)
 
@@ -107,7 +114,7 @@ class InputCaptureService : AccessibilityService() {
             KeyEvent.ACTION_UP -> keyRouter.onKeyUp(event.deviceId, event.keyCode).also { consumed ->
                 keyRepeater.onKeyUp(event.deviceId)
                 // Pages need key releases too, e.g. to stop a held arrow key.
-                if (consumed && capturing && !event.isFromSource(InputDevice.SOURCE_MOUSE)) input.onKey(event)
+                if (consumed && capturing && !event.isFromMouse) input.onKey(event)
             }
             else -> false
         }
@@ -157,12 +164,13 @@ class InputCaptureService : AccessibilityService() {
             log.add("hotkey pressed while capturing=$capturing; keys since last entry: captured=$keysCaptured passed=$keysPassedThrough")
             keysCaptured = 0
             keysPassedThrough = 0
-            capture.toggleCapture()
+            // The touchpad screen holding the mouse takes the hotkey to let go of it, as it says.
+            if (capture.hotkeyOverride?.invoke() != true) capture.toggleCapture()
             return true
         }
         val consume = keyRouter.onKeyDown(event.deviceId, event.keyCode, event.repeatCount, capturing && external)
         // A mouse's side buttons arrive as BACK/FORWARD keys; swallow them without typing.
-        val delivered = consume && capturing && !event.isFromSource(InputDevice.SOURCE_MOUSE)
+        val delivered = consume && capturing && !event.isFromMouse
         if (delivered) input.onKey(event)
         when {
             // Should Android ever repeat captured keys itself, let it.
@@ -180,13 +188,12 @@ class InputCaptureService : AccessibilityService() {
         } else {
             info.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS.inv()
         }
-        info.motionEventSources = if (routing.captureInput) InputDevice.SOURCE_MOUSE else 0
+        // Before Android 14 the mouse cannot be taken from other apps; the touchpad screen captures it.
+        if (MOUSE_CAPTURE_SUPPORTED) info.motionEventSources = if (routing.captureInput) InputDevice.SOURCE_MOUSE else 0
         serviceInfo = info
         val applied = serviceInfo
-        log.add(
-            "routing $routing -> flags=0x${Integer.toHexString(applied?.flags ?: -1)} " +
-                "motionSources=0x${Integer.toHexString(applied?.motionEventSources ?: -1)}",
-        )
+        val motionSources = if (MOUSE_CAPTURE_SUPPORTED) Integer.toHexString(applied?.motionEventSources ?: -1) else "unsupported"
+        log.add("routing $routing -> flags=0x${Integer.toHexString(applied?.flags ?: -1)} motionSources=$motionSources")
 
         if (!routing.captureInput) keyRepeater.stop()
         if (capturing && !routing.captureInput) input.releasePointer()
@@ -212,7 +219,10 @@ class InputCaptureService : AccessibilityService() {
     /** Modifier and lock keys do not repeat, as on desktop systems. */
     private fun repeats(keyCode: Int) = !KeyEvent.isModifierKey(keyCode) && keyCode !in LOCK_KEYS
 
-    private companion object {
-        val LOCK_KEYS = setOf(KeyEvent.KEYCODE_CAPS_LOCK, KeyEvent.KEYCODE_NUM_LOCK, KeyEvent.KEYCODE_SCROLL_LOCK)
+    companion object {
+        /** Android 14 lets accessibility services take mouse events from every app. */
+        val MOUSE_CAPTURE_SUPPORTED = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
+        private val LOCK_KEYS = setOf(KeyEvent.KEYCODE_CAPS_LOCK, KeyEvent.KEYCODE_NUM_LOCK, KeyEvent.KEYCODE_SCROLL_LOCK)
     }
 }

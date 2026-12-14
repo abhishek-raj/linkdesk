@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
+import android.os.Build
 import dev.rajab.linkdesk.R
 import dev.rajab.linkdesk.ui.MainActivity
 
@@ -27,7 +28,12 @@ internal class CaptureNotifier(private val context: Context) {
     }
 
     fun show() {
-        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        // Before Android 13 there is no permission to hold; Android drops the notification itself
+        // if the user turned LinkDesk's notifications off.
+        val permissionNeeded = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        if (permissionNeeded &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
             return
         }
         val release = PendingIntent.getBroadcast(

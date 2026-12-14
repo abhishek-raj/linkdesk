@@ -21,7 +21,7 @@ android {
     defaultConfig {
         applicationId = "dev.rajab.linkdesk"
         // AccessibilityServiceInfo.setMotionEventSources (mouse interception) is API 34.
-        minSdk = 34
+        minSdk = 29
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"

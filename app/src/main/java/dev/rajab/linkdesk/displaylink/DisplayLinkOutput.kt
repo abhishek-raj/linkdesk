@@ -1,5 +1,7 @@
 package dev.rajab.linkdesk.displaylink
 
+import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -104,7 +106,7 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            val device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+            val device = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
             when (intent.action) {
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> device?.let { handler.post { onDetached(it.deviceName) } }
                 // The permission result is re-checked with hasPermission(), which is authoritative.
@@ -117,14 +119,15 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
     fun start() {
         if (!DisplayLinkNative.available) return
         DisplayLinkNative.hotplugListener = { event -> handler.post { onHotplug(event) } }
-        context.registerReceiver(receiver, IntentFilter(permissionAction), Context.RECEIVER_NOT_EXPORTED)
-        context.registerReceiver(
+        ContextCompat.registerReceiver(context, receiver, IntentFilter(permissionAction), ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(
+            context,
             receiver,
             IntentFilter().apply {
                 addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
                 addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
             },
-            Context.RECEIVER_EXPORTED,
+            ContextCompat.RECEIVER_EXPORTED,
         )
         rescan()
     }

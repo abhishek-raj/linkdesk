@@ -1,5 +1,6 @@
 package dev.rajab.linkdesk.ui
 
+import android.content.Context
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -54,6 +56,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rajab.linkdesk.R
 import dev.rajab.linkdesk.display.ContentSource
+import dev.rajab.linkdesk.input.CaptureHotkey
 import dev.rajab.linkdesk.input.KeyboardInputView
 import dev.rajab.linkdesk.input.OnScreenKeyboard
 import dev.rajab.linkdesk.input.StickyModifiers
@@ -67,6 +70,11 @@ fun TouchpadScreen(
     keyboard: OnScreenKeyboard,
     inputAvailable: StateFlow<Boolean>,
     source: StateFlow<ContentSource>,
+    mouseConnected: Boolean,
+    mouseCaptured: Boolean,
+    onCaptureMouse: () -> Unit,
+    onReleaseMouse: () -> Unit,
+    createInputView: (Context) -> KeyboardInputView,
     onClose: () -> Unit,
 ) {
     val available by inputAvailable.collectAsStateWithLifecycle()
@@ -95,6 +103,7 @@ fun TouchpadScreen(
                 }
                 TextButton(onClick = onClose) { Text(stringResource(R.string.action_close)) }
             }
+            if (mouseConnected) MouseCaptureBar(mouseCaptured, onCaptureMouse, onReleaseMouse)
             Touchpad(
                 touchpad = touchpad,
                 status = when {
@@ -111,9 +120,26 @@ fun TouchpadScreen(
             ExtraKeys(keyboard)
             // Where the phone's keyboard types; invisible, but it must be laid out to take focus.
             AndroidView(
-                factory = { context -> KeyboardInputView(context, keyboard).also { inputView = it } },
+                factory = { context -> createInputView(context).also { inputView = it } },
                 modifier = Modifier.size(1.dp).alpha(0f),
             )
+        }
+    }
+}
+
+/** A physical mouse is connected: whether LinkDesk holds it, and a button to change that. */
+@Composable
+private fun MouseCaptureBar(captured: Boolean, onCapture: () -> Unit, onRelease: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            stringResource(if (captured) R.string.mouse_captured else R.string.mouse_not_captured, CaptureHotkey.LABEL),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f),
+        )
+        if (captured) {
+            OutlinedButton(onClick = onRelease) { Text(stringResource(R.string.action_release_mouse)) }
+        } else {
+            Button(onClick = onCapture) { Text(stringResource(R.string.action_capture_mouse)) }
         }
     }
 }

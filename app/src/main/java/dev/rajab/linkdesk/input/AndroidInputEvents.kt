@@ -1,5 +1,6 @@
 package dev.rajab.linkdesk.input
 
+import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -12,6 +13,13 @@ internal object CaptureHotkey {
     fun matches(event: KeyEvent): Boolean =
         event.keyCode == KeyEvent.KEYCODE_ESCAPE && event.isCtrlPressed && event.isAltPressed
 }
+
+/**
+ * Keys a mouse sends, e.g. Back and Forward for its side buttons. A mouse held with pointer
+ * capture reports itself as a relative mouse, which is a separate source.
+ */
+internal val KeyEvent.isFromMouse: Boolean
+    get() = isFromSource(InputDevice.SOURCE_MOUSE) || isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)
 
 internal fun KeyEvent.toKeyInput(): KeyInput {
     val leftAlt = metaState and KeyEvent.META_ALT_LEFT_ON != 0

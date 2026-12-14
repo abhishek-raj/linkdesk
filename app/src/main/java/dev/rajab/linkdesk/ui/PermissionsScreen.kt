@@ -23,6 +23,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.rajab.linkdesk.R
 import dev.rajab.linkdesk.displaylink.DisplayLinkState
+import dev.rajab.linkdesk.input.InputCaptureService
 import dev.rajab.linkdesk.permissions.PermissionStatus
 
 @Composable
@@ -62,7 +63,13 @@ fun PermissionsScreen(
 
             PermissionCard(
                 title = stringResource(R.string.permission_capture_title),
-                description = stringResource(R.string.permission_capture_description),
+                description = stringResource(
+                    if (InputCaptureService.MOUSE_CAPTURE_SUPPORTED) {
+                        R.string.permission_capture_description
+                    } else {
+                        R.string.permission_capture_description_keyboard_only
+                    },
+                ),
                 status = stringResource(if (captureServiceOn) R.string.permission_on else R.string.permission_off),
                 ok = captureServiceOn,
             ) {

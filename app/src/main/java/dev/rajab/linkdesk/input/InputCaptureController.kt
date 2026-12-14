@@ -42,6 +42,12 @@ class InputCaptureController(
 
     fun toggleCapture() = requested.update { !it }
 
+    /**
+     * Set while another part of LinkDesk owns the capture hotkey, e.g. the touchpad screen while it
+     * holds the mouse; returns true if it acted on the hotkey. Main thread.
+     */
+    var hotkeyOverride: (() -> Boolean)? = null
+
     fun onServiceConnectionChanged(connected: Boolean) {
         _serviceConnected.value = connected
         if (!connected) requested.value = false

@@ -2,6 +2,7 @@ package dev.rajab.linkdesk
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import android.os.PowerManager
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -214,7 +215,11 @@ class AppContainer(context: Context) {
             PowerManager.THERMAL_STATUS_CRITICAL -> "critical"
             else -> "emergency or shutdown"
         }
-        val headroom = powerManager.getThermalHeadroom(THERMAL_FORECAST_SECONDS)
+        val headroom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            powerManager.getThermalHeadroom(THERMAL_FORECAST_SECONDS)
+        } else {
+            Float.NaN
+        }
         val forecast = if (headroom.isNaN()) "unknown" else "%.2f".format(headroom)
         return "status $status, headroom in ${THERMAL_FORECAST_SECONDS}s $forecast, browser limit ${frameRateLimit.value} fps"
     }

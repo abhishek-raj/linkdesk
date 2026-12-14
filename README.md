@@ -14,8 +14,11 @@ terminal. A VNC backend for graphical apps is planned.
 
 ## Requirements
 
-- Android 14 or newer. Taking mouse events away from other apps
-  (`AccessibilityServiceInfo.setMotionEventSources`) was added in Android 14.
+- Android 10 or newer. On Android 14 and newer, a physical keyboard and mouse can control the
+  monitor while other apps are open. Before Android 14, Android only lets the keyboard be
+  taken that way (taking mouse events from other apps,
+  `AccessibilityServiceInfo.setMotionEventSources`, came in Android 14), so the mouse works
+  while LinkDesk's touchpad screen is open.
 - An SSH server. For Termux: `pkg install openssh`, then `sshd` (listens on port 8022).
 - For a monitor: a DisplayLink USB adapter or dock (USB vendor ID `0x17E9`) and an arm64
   phone. Ordinary USB-C video (DisplayPort Alt Mode) is not used.
@@ -131,7 +134,10 @@ explains Android's "restricted settings" step for apps not installed from Google
     again and holding drags; **Left** and **Right** buttons work too. **Keyboard** opens the
     phone's keyboard, and the extra keys row adds Esc, Tab, Ctrl, Alt, arrows, Home, End, Page
     Up/Down and, under **FN**, F1-F12. Ctrl and Alt apply to the next key; tap twice to lock
-    them. **Natural scrolling** sets which way two fingers scroll.
+    them. **Natural scrolling** sets which way two fingers scroll. While this screen is open it
+    also takes a connected mouse (Android's pointer capture) and keyboard, without the
+    accessibility service: this is how the mouse works before Android 14. **Release mouse**
+    or Ctrl+Alt+Esc gives the mouse back to the phone.
 
 ## How it works
 
