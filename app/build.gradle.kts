@@ -26,6 +26,9 @@ android {
         versionCode = 1
         versionName = "0.1.0"
 
+        // Builds without the accessibility service (see the noAccessibility build type) say so.
+        buildConfigField("boolean", "ACCESSIBILITY_SERVICE", "true")
+
         // GeckoView is used in its arm64-only build.
         ndk { abiFilters += "arm64-v8a" }
 
@@ -67,6 +70,15 @@ android {
                 enable = false
             }
         }
+        // A debug build without the accessibility service in its manifest
+        // (src/noAccessibility/AndroidManifest.xml), so Play Protect does not block installing it
+        // from a file. Keyboard and mouse then reach LinkDesk only through its touchpad screen.
+        create("noAccessibility") {
+            initWith(getByName("debug"))
+            matchingFallbacks += "debug"
+            versionNameSuffix = "-no-accessibility"
+            buildConfigField("boolean", "ACCESSIBILITY_SERVICE", "false")
+        }
     }
 
     compileOptions {
@@ -76,6 +88,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     testOptions {

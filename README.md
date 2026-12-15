@@ -30,11 +30,18 @@ the debug APK, with DisplayLink support, is attached to the run as an artifact t
 the licenses of what it contains. Debug APKs are signed with a different throwaway key on
 each run, so uninstall the previous one before installing another.
 
+**If Play Protect blocks the install** ("App blocked" for apps installed from a file that
+use accessibility), install the **no-accessibility** APK from the same run instead. It leaves
+the accessibility service out of the manifest and is otherwise the same app, but a keyboard
+and mouse then reach LinkDesk only while its touchpad screen (**Open touchpad and keyboard**)
+is open, not while other apps are in front. Installing over adb is not blocked either.
+
 To build it yourself, any normal Android SDK setup works: it needs SDK platform
 `android-37.2`, plus NDK `27.2.12479018` and CMake `3.22.1` for DisplayLink support.
 
 ```bash
 ./gradlew assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleNoAccessibility  # without the accessibility service, see above
 ./gradlew installDebug         # needs adb
 ```
 

@@ -119,6 +119,7 @@
     <string name="displaylink_more_monitors">%1$d monitors are on. LinkDesk shows on monitor 1; the others show their number.</string>
     <string name="displaylink_another_adapter">Another DisplayLink adapter is connected. Allow LinkDesk to use it too.</string>
     <string name="monitor_card_caption">Monitor %1$d. LinkDesk shows on monitor 1.</string>
+    <string name="capture_not_in_build">This version leaves out the accessibility service, so Android installs it from a file without blocking it. A keyboard and mouse reach LinkDesk only while its touchpad screen is open: tap Open touchpad and keyboard.</string>
     <string name="action_allow_usb">Allow USB access</string>
     <string name="action_rescan">Check again</string>
 

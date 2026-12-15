@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Only the accessibility service posts a notification (while capturing). -->
+    <uses-permission
+        android:name="android.permission.POST_NOTIFICATIONS"
+        tools:node="remove" />
+
+    <application>
+        <!-- Left out of this build: Play Protect blocks installing, from a file, apps that
+             declare an accessibility service. The code stays; nothing starts it. -->
+        <service
+            android:name=".input.InputCaptureService"
+            tools:node="remove" />
+    </application>
+</manifest>

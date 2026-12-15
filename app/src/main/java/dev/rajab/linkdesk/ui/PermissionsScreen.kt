@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import dev.rajab.linkdesk.BuildConfig
 import dev.rajab.linkdesk.R
 import dev.rajab.linkdesk.displaylink.DisplayLinkState
 import dev.rajab.linkdesk.input.InputCaptureService
@@ -61,49 +62,55 @@ fun PermissionsScreen(
                 style = MaterialTheme.typography.bodyMedium,
             )
 
-            PermissionCard(
-                title = stringResource(R.string.permission_capture_title),
-                description = stringResource(
-                    if (InputCaptureService.MOUSE_CAPTURE_SUPPORTED) {
-                        R.string.permission_capture_description
-                    } else {
-                        R.string.permission_capture_description_keyboard_only
-                    },
-                ),
-                status = stringResource(if (captureServiceOn) R.string.permission_on else R.string.permission_off),
-                ok = captureServiceOn,
-            ) {
-                if (!captureServiceOn) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onOpenAccessibilitySettings) { Text(stringResource(R.string.action_open_accessibility_settings)) }
-                        if (showRestrictedSettingsTip) {
-                            OutlinedButton(onClick = onOpenAppInfo) { Text(stringResource(R.string.action_open_app_info)) }
+            // Builds without the accessibility service have nothing to turn on here.
+            if (BuildConfig.ACCESSIBILITY_SERVICE) {
+                PermissionCard(
+                    title = stringResource(R.string.permission_capture_title),
+                    description = stringResource(
+                        if (InputCaptureService.MOUSE_CAPTURE_SUPPORTED) {
+                            R.string.permission_capture_description
+                        } else {
+                            R.string.permission_capture_description_keyboard_only
+                        },
+                    ),
+                    status = stringResource(if (captureServiceOn) R.string.permission_on else R.string.permission_off),
+                    ok = captureServiceOn,
+                ) {
+                    if (!captureServiceOn) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onOpenAccessibilitySettings) { Text(stringResource(R.string.action_open_accessibility_settings)) }
+                            if (showRestrictedSettingsTip) {
+                                OutlinedButton(onClick = onOpenAppInfo) { Text(stringResource(R.string.action_open_app_info)) }
+                            }
                         }
-                    }
-                    Text(stringResource(R.string.permission_capture_steps), style = MaterialTheme.typography.bodySmall)
-                    if (showRestrictedSettingsTip) {
-                        Text(stringResource(R.string.permission_restricted_settings_tip), style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.permission_capture_steps), style = MaterialTheme.typography.bodySmall)
+                        if (showRestrictedSettingsTip) {
+                            Text(stringResource(R.string.permission_restricted_settings_tip), style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
             }
 
-            PermissionCard(
-                title = stringResource(R.string.permission_notifications_title),
-                description = stringResource(R.string.permission_notifications_description),
-                status = stringResource(
+            // Only the accessibility service posts a notification.
+            if (BuildConfig.ACCESSIBILITY_SERVICE) {
+                PermissionCard(
+                    title = stringResource(R.string.permission_notifications_title),
+                    description = stringResource(R.string.permission_notifications_description),
+                    status = stringResource(
+                        when (notifications) {
+                            PermissionStatus.GRANTED -> R.string.permission_allowed
+                            PermissionStatus.ASK -> R.string.permission_not_allowed
+                            PermissionStatus.OPEN_SETTINGS -> R.string.permission_blocked
+                        },
+                    ),
+                    ok = notifications == PermissionStatus.GRANTED,
+                ) {
                     when (notifications) {
-                        PermissionStatus.GRANTED -> R.string.permission_allowed
-                        PermissionStatus.ASK -> R.string.permission_not_allowed
-                        PermissionStatus.OPEN_SETTINGS -> R.string.permission_blocked
-                    },
-                ),
-                ok = notifications == PermissionStatus.GRANTED,
-            ) {
-                when (notifications) {
-                    PermissionStatus.ASK -> Button(onClick = onNotifications) { Text(stringResource(R.string.action_allow)) }
-                    PermissionStatus.OPEN_SETTINGS ->
-                        Button(onClick = onNotifications) { Text(stringResource(R.string.action_open_notification_settings)) }
-                    PermissionStatus.GRANTED -> Unit
+                        PermissionStatus.ASK -> Button(onClick = onNotifications) { Text(stringResource(R.string.action_allow)) }
+                        PermissionStatus.OPEN_SETTINGS ->
+                            Button(onClick = onNotifications) { Text(stringResource(R.string.action_open_notification_settings)) }
+                        PermissionStatus.GRANTED -> Unit
+                    }
                 }
             }
 

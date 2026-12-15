@@ -55,6 +55,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.rajab.linkdesk.BuildConfig
 import dev.rajab.linkdesk.R
 import dev.rajab.linkdesk.browser.BrowserHome
 import dev.rajab.linkdesk.browser.BrowserSession
@@ -522,27 +523,31 @@ private fun CaptureSection(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.capture_title), style = MaterialTheme.typography.titleMedium)
-        if (!serviceConnected) {
-            Text(stringResource(R.string.capture_service_off), style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = onOpenAccessibilitySettings) {
-                Text(stringResource(R.string.action_open_accessibility_settings))
+        if (!BuildConfig.ACCESSIBILITY_SERVICE) {
+            Text(stringResource(R.string.capture_not_in_build), style = MaterialTheme.typography.bodySmall)
+        } else {
+            if (!serviceConnected) {
+                Text(stringResource(R.string.capture_service_off), style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = onOpenAccessibilitySettings) {
+                    Text(stringResource(R.string.action_open_accessibility_settings))
+                }
             }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                stringResource(if (InputCaptureService.MOUSE_CAPTURE_SUPPORTED) R.string.capture_switch else R.string.capture_switch_keyboard),
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            Switch(
-                checked = captureActive,
-                onCheckedChange = onCaptureChange,
-                enabled = serviceConnected && inputAvailable,
-            )
-        }
-        Text(stringResource(R.string.capture_hint, CaptureHotkey.LABEL), style = MaterialTheme.typography.bodySmall)
-        if (!InputCaptureService.MOUSE_CAPTURE_SUPPORTED) {
-            Text(stringResource(R.string.capture_mouse_needs_touchpad), style = MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(if (InputCaptureService.MOUSE_CAPTURE_SUPPORTED) R.string.capture_switch else R.string.capture_switch_keyboard),
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = captureActive,
+                    onCheckedChange = onCaptureChange,
+                    enabled = serviceConnected && inputAvailable,
+                )
+            }
+            Text(stringResource(R.string.capture_hint, CaptureHotkey.LABEL), style = MaterialTheme.typography.bodySmall)
+            if (!InputCaptureService.MOUSE_CAPTURE_SUPPORTED) {
+                Text(stringResource(R.string.capture_mouse_needs_touchpad), style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }

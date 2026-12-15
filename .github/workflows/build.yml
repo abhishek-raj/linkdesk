@@ -43,13 +43,15 @@ jobs:
       - name: Native unit tests
         run: scripts/native-unit-test.sh
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug
+      - name: Build debug APKs
+        run: ./gradlew assembleDebug assembleNoAccessibility
 
       - name: Collect APK, licenses and source locations
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk "dist/LinkDesk-debug-${GITHUB_SHA::7}.apk"
+          cp app/build/outputs/apk/noAccessibility/app-noAccessibility.apk \
+            "dist/LinkDesk-debug-no-accessibility-${GITHUB_SHA::7}.apk"
           cp LICENSE dist/LICENSE-LinkDesk.txt
           cp third_party/displaylink-direct/LICENSE dist/LICENSE-DisplayLink-Direct.txt
           cp third_party/displaylink-direct/NOTICE dist/NOTICE-DisplayLink-Direct.txt
