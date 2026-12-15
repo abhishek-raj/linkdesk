@@ -90,6 +90,7 @@ fun MainScreen(
     val displayLink by viewModel.displayLinkState.collectAsStateWithLifecycle()
     val displaySize by viewModel.displaySize.collectAsStateWithLifecycle()
     val displayLinkEnabled by viewModel.displayLinkEnabled.collectAsStateWithLifecycle()
+    val anotherAdapterNeedsPermission by viewModel.adapterNeedsPermission.collectAsStateWithLifecycle()
     val inputAvailable by viewModel.inputAvailable.collectAsStateWithLifecycle()
     val contentSource by viewModel.contentSource.collectAsStateWithLifecycle()
     val browserSession by viewModel.browserSession.collectAsStateWithLifecycle()
@@ -119,6 +120,7 @@ fun MainScreen(
                 DisplayLinkSection(
                     state = displayLink,
                     enabled = displayLinkEnabled,
+                    anotherAdapterNeedsPermission = anotherAdapterNeedsPermission,
                     requestedMode = settings.monitorMode,
                     onEnabledChange = viewModel::setDisplayLinkEnabled,
                     onModeChange = viewModel::setMonitorMode,
@@ -562,6 +564,7 @@ private fun TouchpadSection(naturalScroll: Boolean, onNaturalScrollChange: (Bool
 private fun DisplayLinkSection(
     state: DisplayLinkState,
     enabled: Boolean,
+    anotherAdapterNeedsPermission: Boolean,
     requestedMode: DisplayMode?,
     onEnabledChange: (Boolean) -> Unit,
     onModeChange: (DisplayMode?) -> Unit,
@@ -601,8 +604,20 @@ private fun DisplayLinkSection(
                 Color.Unspecified
             },
         )
+        if (state is DisplayLinkState.Active && state.monitorCount > 1) {
+            Text(
+                stringResource(R.string.displaylink_more_monitors, state.monitorCount),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         if (state is DisplayLinkState.Active) {
             MonitorModePicker(state.modes.all, requestedMode, state.mode, onModeChange)
+        }
+        if (anotherAdapterNeedsPermission && state != DisplayLinkState.PermissionNeeded) {
+            Text(stringResource(R.string.displaylink_another_adapter), style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = onRequestPermission) {
+                Text(stringResource(R.string.action_allow_usb))
+            }
         }
         when (state) {
             DisplayLinkState.PermissionNeeded -> OutlinedButton(onClick = onRequestPermission) {

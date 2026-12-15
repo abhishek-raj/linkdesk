@@ -392,7 +392,8 @@ the old version's service attached after an update.
 - A mouse's back and forward buttons navigate the browser, but Android also sends them as
   Back/Forward to the phone's foreground app: they come from a mouse rather than a keyboard,
   and Android only lets accessibility services intercept keyboard keys.
-- One DisplayLink adapter and its first monitor are used; DisplayLink builds are arm64 only.
+- Every DisplayLink adapter and monitor is turned on, but LinkDesk shows only on the first
+  monitor; the others show their number. DisplayLink builds are arm64 only.
 - Frames are rendered and compressed on the CPU.
 - Google Play would require an accessibility-use declaration; the app is meant for
   sideloading for now.

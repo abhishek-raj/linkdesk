@@ -36,6 +36,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val displayLinkState: StateFlow<DisplayLinkState> = container.displayLink.state
     val displaySize: StateFlow<FrameSize?> = container.displayLink.activeSize
     val displayLinkEnabled: StateFlow<Boolean> = container.displayLink.enabled
+    val adapterNeedsPermission: StateFlow<Boolean> = container.displayLink.adapterNeedsPermission
 
     private val _publicKey = MutableStateFlow<String?>(null)
 

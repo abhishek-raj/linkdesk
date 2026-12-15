@@ -116,6 +116,9 @@
     <string name="displaylink_waiting_for_monitor">Adapter ready. Waiting for a monitor…</string>
     <string name="displaylink_adapter_busy">Another app, such as DisplayLink Presenter, is using the adapter, and only one app can drive it. Close that app (for Presenter: Settings › Apps › DisplayLink Presenter › Force stop). LinkDesk connects once the adapter is free while LinkDesk is open, or when you come back to it.</string>
     <string name="displaylink_active">Showing at %1$d×%2$d, %3$d Hz.</string>
+    <string name="displaylink_more_monitors">%1$d monitors are on. LinkDesk shows on monitor 1; the others show their number.</string>
+    <string name="displaylink_another_adapter">Another DisplayLink adapter is connected. Allow LinkDesk to use it too.</string>
+    <string name="monitor_card_caption">Monitor %1$d. LinkDesk shows on monitor 1.</string>
     <string name="action_allow_usb">Allow USB access</string>
     <string name="action_rescan">Check again</string>
 
