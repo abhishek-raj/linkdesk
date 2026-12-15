@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dev.rajab.linkdesk.AppContainer
 import dev.rajab.linkdesk.browser.BrowserSession
 import dev.rajab.linkdesk.browser.BrowserWindows
+import dev.rajab.linkdesk.browser.Download
 import dev.rajab.linkdesk.diagnostics.DiagnosticsReport
 import dev.rajab.linkdesk.display.ContentSource
 import dev.rajab.linkdesk.display.DisplayMode
@@ -102,6 +103,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         container.browser.windowsState.value.windows.firstOrNull { tab in it.tabs.value.tabs }?.closeTab(tab)
 
     fun newBrowserTab() = container.browser.windowsState.value.activeWindow?.newTab()
+
+    /** This session's browser downloads, newest first. */
+    val browserDownloads: StateFlow<List<Download>> = container.browser.downloads.downloads
 
     fun closeBrowser() {
         container.browser.close()

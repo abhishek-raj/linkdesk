@@ -10,6 +10,7 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebRequestError
+import org.mozilla.geckoview.WebResponse
 import org.json.JSONObject
 import java.io.Closeable
 
@@ -26,6 +27,8 @@ data class PageState(
     val progress: Int = 0,
     /** The last load error, as Gecko's code and category, for diagnostics. */
     val lastError: String? = null,
+    /** Page zoom, 1 = 100%. */
+    val zoom: Float = 1f,
 )
 
 /**
@@ -54,6 +57,23 @@ class BrowserSession(
 
         /** A middle-click or Ctrl+click on a link asked for [url] in a new tab. */
         fun onOpenInNewTab(opener: BrowserSession, url: String, foreground: Boolean)
+
+        /** The page was right-clicked on [element] (a link, image or media). */
+        fun onContextMenu(tab: BrowserSession, element: GeckoSession.ContentDelegate.ContextElement)
+
+        /** The page was right-clicked elsewhere, with [selection] selected, in a text field if [editable]. */
+        fun onPageMenu(tab: BrowserSession, selection: String, editable: Boolean)
+
+        /** Gecko could not show a response (an attachment or other file): save it. */
+        fun onDownload(response: WebResponse)
+
+        /** The zoom level remembered for [site] (a host), 1 if none. */
+        fun zoomFor(site: String): Float
+
+        fun setZoom(site: String, zoom: Float)
+
+        /** Text was copied or cut in this tab's page. */
+        fun onCopied(text: String)
     }
 
     private val _page = MutableStateFlow(PageState(url = restored?.url.orEmpty(), title = restored?.title.orEmpty()))
@@ -92,6 +112,11 @@ class BrowserSession(
 
             override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) =
                 _page.update { it.copy(fullScreen = fullScreen) }
+
+            override fun onContextMenu(session: GeckoSession, screenX: Int, screenY: Int, element: GeckoSession.ContentDelegate.ContextElement) =
+                host.onContextMenu(this@BrowserSession, element)
+
+            override fun onExternalResponse(session: GeckoSession, response: WebResponse) = host.onDownload(response)
         }
         session.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) =
@@ -114,7 +139,7 @@ class BrowserSession(
                 perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
                 hasUserGesture: Boolean,
             ) {
-                _page.update { it.copy(url = url.orEmpty()) }
+                _page.update { it.copy(url = url.orEmpty(), zoom = site(url)?.let(host::zoomFor) ?: 1f) }
                 host.onChanged(this@BrowserSession)
             }
 
@@ -151,15 +176,102 @@ class BrowserSession(
                     val url = request.optString("url")
                     // Only web addresses: pages must not get other schemes opened this way.
                     val web = url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
-                    if (request.optString("type") == "openInNewTab" && web) {
-                        host.onOpenInNewTab(this@BrowserSession, url, request.optBoolean("foreground"))
+                    when (request.optString("type")) {
+                        "openInNewTab" -> if (web) host.onOpenInNewTab(this@BrowserSession, url, request.optBoolean("foreground"))
+                        "pageMenu" -> host.onPageMenu(this@BrowserSession, request.optString("selection"), request.optBoolean("editable"))
                     }
                     return null
+                }
+
+                // The zoom script in this tab's top page.
+                override fun onConnect(port: WebExtension.Port) {
+                    zoomPort = port
+                    port.setDelegate(
+                        object : WebExtension.PortDelegate {
+                            override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                                val request = message as? JSONObject ?: return
+                                when (request.optString("type")) {
+                                    // A page shown again from Back/Forward's cache says hello on
+                                    // its own port, which becomes the one zoomed.
+                                    "hello" -> {
+                                        zoomPort = port
+                                        sendZoom(port)
+                                    }
+                                    "zoomStep" -> zoomStep(if (request.optInt("direction") > 0) 1 else -1)
+                                }
+                            }
+
+                            override fun onDisconnect(port: WebExtension.Port) {
+                                if (zoomPort === port) zoomPort = null
+                            }
+                        },
+                    )
                 }
             },
             EXTENSION_APP,
         )
+        // Every frame's clipboard script; only the focused frame pastes.
+        session.webExtensionController.setMessageDelegate(
+            extension,
+            object : WebExtension.MessageDelegate {
+                override fun onConnect(port: WebExtension.Port) {
+                    clipboardPorts += port
+                    port.setDelegate(
+                        object : WebExtension.PortDelegate {
+                            override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                                val request = message as? JSONObject ?: return
+                                if (request.optString("type") == "copied") {
+                                    request.optString("text").takeIf { it.isNotEmpty() }?.let(host::onCopied)
+                                }
+                            }
+
+                            override fun onDisconnect(port: WebExtension.Port) {
+                                clipboardPorts.remove(port)
+                            }
+                        },
+                    )
+                }
+            },
+            CLIPBOARD_APP,
+        )
     }
+
+    private val clipboardPorts = mutableListOf<WebExtension.Port>()
+
+    /** Pastes [text] into the focused field of this tab's page. */
+    fun paste(text: String) {
+        val message = JSONObject().put("type", "paste").put("text", text)
+        clipboardPorts.toList().forEach { it.postMessage(message) }
+    }
+
+    /** Whether the page can take [paste] (its clipboard script runs; not on internal pages). */
+    val canPaste: Boolean get() = clipboardPorts.isNotEmpty()
+
+    // The zoom script of the page shown now, if it is running there (not on internal pages).
+    private var zoomPort: WebExtension.Port? = null
+
+    /** Zooms in ([direction] > 0) or out one step, remembered for the site. */
+    fun zoomStep(direction: Int) {
+        val current = page.value.zoom
+        setZoom(ZoomLevels.step(current, direction))
+    }
+
+    fun resetZoom() = setZoom(1f)
+
+    private fun setZoom(zoom: Float) {
+        val site = site(page.value.url) ?: return
+        host.setZoom(site, zoom)
+        _page.update { it.copy(zoom = zoom) }
+        zoomPort?.let(::sendZoom)
+    }
+
+    private fun sendZoom(port: WebExtension.Port) {
+        val zoom = site(page.value.url)?.let(host::zoomFor) ?: 1f
+        _page.update { it.copy(zoom = zoom) }
+        port.postMessage(JSONObject().put("type", "zoom").put("factor", zoom.toDouble()))
+    }
+
+    private fun site(url: String?): String? = url?.let { runCatching { java.net.URI(it).host }.getOrNull() }?.takeIf { it.isNotBlank() }
 
     /** Loads [url] as opened from [opener]'s page, which becomes its referrer. */
     fun loadFrom(opener: BrowserSession, url: String) {
@@ -215,6 +327,7 @@ class BrowserSession(
     private companion object {
         /** The native app name the extension's content script sends its messages to. */
         const val EXTENSION_APP = "linkdesk"
+        const val CLIPBOARD_APP = "linkdesk-clipboard"
     }
 
     // The session is closed now; keep what is needed to reopen it where it was.

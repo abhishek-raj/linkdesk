@@ -17,6 +17,7 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.TextView
 import dev.rajab.linkdesk.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 
 /**
@@ -55,6 +57,12 @@ class BrowserWindow(
     private lateinit var tabStrip: TabStrip
     private lateinit var progress: ProgressBar
     private lateinit var findBar: FindBar
+
+    // Zoom level beside the address (hidden at 100%) and the downloads line under the toolbar.
+    private lateinit var zoomLabel: TextView
+    private lateinit var downloadBar: TextView
+    private lateinit var contextMenu: ContextMenu
+    private val hideDownloadBar = Runnable { if (::downloadBar.isInitialized) downloadBar.visibility = View.GONE }
 
     // Where the page's dialogs are shown, above the page.
     private lateinit var dialogLayer: FrameLayout
@@ -99,6 +107,10 @@ class BrowserWindow(
                 true
             }
         }
+        // Page zoom: − and +, and the level, which goes back to 100% when clicked.
+        zoomLabel = zoomButton("100%") { tab?.resetZoom() }.apply { minWidth = ZOOM_LABEL_WIDTH_PX }
+        val zoomOut = zoomButton("−") { tab?.zoomStep(-1) }
+        val zoomIn = zoomButton("+") { tab?.zoomStep(1) }
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -107,6 +119,17 @@ class BrowserWindow(
             addView(forward)
             addView(reload)
             addView(address, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(zoomOut, LinearLayout.LayoutParams(BrowserStyle.BUTTON_SIZE_PX, LinearLayout.LayoutParams.MATCH_PARENT))
+            addView(zoomLabel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT))
+            addView(zoomIn, LinearLayout.LayoutParams(BrowserStyle.BUTTON_SIZE_PX, LinearLayout.LayoutParams.MATCH_PARENT))
+        }
+        downloadBar = TextView(context).apply {
+            setBackgroundColor(BrowserStyle.BAR_COLOR)
+            setTextColor(BrowserStyle.SECONDARY_TEXT_COLOR)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, BrowserStyle.SMALL_TEXT_PX)
+            setPadding(BrowserStyle.BAR_PADDING_PX * 2, BrowserStyle.BAR_PADDING_PX, BrowserStyle.BAR_PADDING_PX * 2, BrowserStyle.BAR_PADDING_PX)
+            isSingleLine = true
+            visibility = View.GONE
         }
         tabStrip = TabStrip(
             context,
@@ -138,11 +161,15 @@ class BrowserWindow(
             orientation = LinearLayout.VERTICAL
             addView(toolbar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(findBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, BrowserStyle.BAR_HEIGHT_PX))
+            addView(downloadBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(page, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         }
+        val menuLayer = FrameLayout(context)
+        contextMenu = ContextMenu(context, menuLayer, onClosed = ::focusPage)
         setContentView(
             FrameLayout(context).apply {
                 addView(column)
+                addView(menuLayer)
                 addView(dialogLayer)
             },
         )
@@ -151,7 +178,11 @@ class BrowserWindow(
             dialogLayer,
             currentUrl = { tab?.page?.value?.url.orEmpty() },
             onClosed = ::focusPage,
-            onShowing = owner::showDialogFor,
+            onShowing = { session ->
+                // A dialog takes over from an open right-click menu.
+                if (::contextMenu.isInitialized) contextMenu.close()
+                owner.showDialogFor(session)
+            },
         )
         focusPage()
     }
@@ -173,6 +204,7 @@ class BrowserWindow(
                     }
                     .collect { (labels, selected, label) -> tabStrip.update(labels, selected, label) }
             }
+            launch { owner.downloads.downloads.collect(::showDownloads) }
         }
         observeTab()
     }
@@ -193,6 +225,7 @@ class BrowserWindow(
     /** Shows [newTab]'s page, or none. */
     fun showTab(newTab: BrowserSession?) {
         if (newTab === tab) return
+        if (::contextMenu.isInitialized) contextMenu.close()
         findBar.close()
         tab = newTab
         findBar.finder = newTab?.session?.finder
@@ -204,7 +237,8 @@ class BrowserWindow(
 
     /** Browser shortcuts as on desktop browsers, handled before the page sees the key. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // An open dialog takes the keyboard; shortcuts and the page wait until it closes.
+        // An open dialog or menu takes the keyboard; shortcuts and the page wait until it closes.
+        if (::contextMenu.isInitialized && contextMenu.isShowing) return contextMenu.onKey(event)
         if (::prompts.isInitialized) {
             if (prompts.swallowsRelease(event)) return true
             if (prompts.isShowing) return prompts.onKey(event) || super.dispatchKeyEvent(event)
@@ -253,6 +287,7 @@ class BrowserWindow(
                 updateToolbarVisibility()
                 progress.visibility = if (state.loading) View.VISIBLE else View.INVISIBLE
                 progress.progress = state.progress
+                zoomLabel.text = context.getString(R.string.browser_zoom_percent, Math.round(state.zoom * 100))
                 back.isEnabled = state.canGoBack
                 forward.isEnabled = state.canGoForward
                 // Never overwrite what the user is typing.
@@ -292,6 +327,17 @@ class BrowserWindow(
             ctrl && key == KeyEvent.KEYCODE_PAGE_DOWN -> owner.selectRelative(1)
             ctrl && key == KeyEvent.KEYCODE_PAGE_UP -> owner.selectRelative(-1)
             ctrl && key in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> once { owner.selectNumber(key - KeyEvent.KEYCODE_0) }
+            // Zoom, held to keep zooming.
+            ctrl && key in ZOOM_IN_KEYS -> tab?.zoomStep(1)
+            ctrl && key in ZOOM_OUT_KEYS -> tab?.zoomStep(-1)
+            ctrl && (key == KeyEvent.KEYCODE_0 || key == KeyEvent.KEYCODE_NUMPAD_0) -> once { tab?.resetZoom() }
+            // Copy and paste, which Android blocks for LinkDesk while another app is in front.
+            ctrl && key == KeyEvent.KEYCODE_V -> {
+                if (event.repeatCount == 0 && !paste()) return false
+            }
+            ctrl && (key == KeyEvent.KEYCODE_C || key == KeyEvent.KEYCODE_X) && focusedField() != null -> once {
+                copyFromField(cut = key == KeyEvent.KEYCODE_X)
+            }
             // The page.
             (ctrl && key == KeyEvent.KEYCODE_L) || (alt && key == KeyEvent.KEYCODE_D) || key == KeyEvent.KEYCODE_F6 ->
                 once { focusAddress() }
@@ -316,6 +362,144 @@ class BrowserWindow(
         return true
     }
 
+    /**
+     * The right-click menu in [forTab]'s page, at the pointer: for [element] (a link, image or
+     * media, as GeckoView reports), or else for the page, with [selection] selected, in a text field
+     * if [editable] (as LinkDesk's extension reports).
+     */
+    fun showContextMenu(
+        forTab: BrowserSession,
+        element: GeckoSession.ContentDelegate.ContextElement?,
+        selection: String? = null,
+        editable: Boolean = false,
+    ) {
+        if (forTab !== tab || !::contextMenu.isInitialized) return
+        if (::prompts.isInitialized && prompts.isShowing) return
+        val page = forTab.page.value
+        val items = mutableListOf<ContextMenu.Item?>()
+        val link = element?.linkUri?.takeIf(::isWebAddress)
+        if (link != null) {
+            items += ContextMenu.Item(context.getString(R.string.menu_open_link_new_tab)) { owner.openInNewTab(forTab, link, foreground = false) }
+            items += ContextMenu.Item(context.getString(R.string.menu_open_link_new_window)) { owner.newWindow(link) }
+            items += ContextMenu.Item(context.getString(R.string.menu_copy_link)) { owner.clipboard.copy(link) }
+            items += ContextMenu.Item(context.getString(R.string.menu_save_link)) { owner.saveUrl(link, page.url) }
+            items += null
+        }
+        val source = element?.srcUri?.takeIf(::isWebAddress)
+        if (source != null) {
+            val image = element.type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE
+            if (image) {
+                items += ContextMenu.Item(context.getString(R.string.menu_open_image_new_tab)) { owner.openInNewTab(forTab, source, foreground = true) }
+            }
+            items += ContextMenu.Item(context.getString(if (image) R.string.menu_save_image else R.string.menu_save_media)) {
+                owner.saveUrl(source, page.url)
+            }
+            items += ContextMenu.Item(context.getString(if (image) R.string.menu_copy_image_address else R.string.menu_copy_media_address)) {
+                owner.clipboard.copy(source)
+            }
+            items += null
+        }
+        if (selection == null) {
+            // GeckoView's menus (links, images) do not say what is selected; the page copies it.
+            items += ContextMenu.Item(context.getString(R.string.menu_copy)) { sendShortcut(KeyEvent.KEYCODE_C) }
+        } else {
+            items += ContextMenu.Item(context.getString(R.string.menu_copy), enabled = selection.isNotEmpty()) {
+                owner.clipboard.copy(selection)
+            }
+            if (selection.isNotBlank()) {
+                val shown = selection.trim().replace(Regex("\\s+"), " ").let { if (it.length > SEARCH_LABEL_CHARS) it.take(SEARCH_LABEL_CHARS) + "…" else it }
+                items += ContextMenu.Item(context.getString(R.string.menu_search_for, shown)) {
+                    owner.openInNewTab(forTab, UrlInput.searchUri(selection), foreground = true)
+                }
+            }
+        }
+        owner.clipboard.refreshFromPhone()
+        val canPaste = owner.clipboard.text != null && (selection == null || editable)
+        items += ContextMenu.Item(context.getString(R.string.menu_paste), enabled = canPaste) { paste() }
+        items += ContextMenu.Item(context.getString(R.string.menu_select_all)) { sendShortcut(KeyEvent.KEYCODE_A) }
+        items += null
+        items += ContextMenu.Item(context.getString(R.string.action_back), enabled = page.canGoBack) { forTab.goBack() }
+        items += ContextMenu.Item(context.getString(R.string.menu_forward), enabled = page.canGoForward) { forTab.goForward() }
+        items += ContextMenu.Item(context.getString(R.string.action_reload)) { forTab.reload() }
+        if (isWebAddress(page.url)) {
+            items += ContextMenu.Item(context.getString(R.string.menu_view_source)) { owner.newTab("view-source:${page.url}") }
+        }
+        val (x, y) = owner.pointer()
+        contextMenu.show(items, x, y)
+    }
+
+    private fun zoomButton(label: String, onClick: () -> Unit) = TextView(context).apply {
+        text = label
+        gravity = Gravity.CENTER
+        setTextColor(BrowserStyle.SECONDARY_TEXT_COLOR)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, BrowserStyle.TEXT_PX)
+        val ripple = TypedValue()
+        context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true)
+        setBackgroundResource(ripple.resourceId)
+        isFocusable = false
+        setOnClickListener { onClick() }
+    }
+
+    private fun isWebAddress(url: String): Boolean =
+        url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
+
+    /** Ctrl+[keyCode] straight to the page, e.g. Copy from the menu. */
+    private fun sendShortcut(keyCode: Int) {
+        val decor = window?.decorView ?: return
+        val now = android.os.SystemClock.uptimeMillis()
+        val meta = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        for (action in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            decor.dispatchKeyEvent(KeyEvent(now, now, action, keyCode, 0, meta))
+        }
+    }
+
+    // The browser's own text fields (address, find); Android's paste in them would also be blocked.
+    private fun focusedField(): EditText? = window?.currentFocus as? EditText
+
+    /** Pastes LinkDesk's clipboard; false if there is nothing to paste or nowhere to put it. */
+    private fun paste(): Boolean {
+        owner.clipboard.refreshFromPhone()
+        val text = owner.clipboard.text ?: return false
+        val field = focusedField()
+        if (field != null) {
+            val start = minOf(field.selectionStart, field.selectionEnd).coerceAtLeast(0)
+            val end = maxOf(field.selectionStart, field.selectionEnd).coerceAtLeast(0)
+            field.text.replace(start, end, if (field.maxLines == 1 || field == address) text.replace('\n', ' ') else text)
+            return true
+        }
+        val shown = tab?.takeIf { it.canPaste } ?: return false
+        shown.paste(text)
+        return true
+    }
+
+    private fun copyFromField(cut: Boolean) {
+        val field = focusedField() ?: return
+        val start = minOf(field.selectionStart, field.selectionEnd)
+        val end = maxOf(field.selectionStart, field.selectionEnd)
+        if (start < 0 || end <= start) return
+        owner.clipboard.copy(field.text.substring(start, end))
+        if (cut) field.text.delete(start, end)
+    }
+
+    private fun showDownloads(downloads: List<Download>) {
+        if (!::downloadBar.isInitialized) return
+        downloadBar.removeCallbacks(hideDownloadBar)
+        val running = downloads.filter { it.state == Download.State.RUNNING }
+        val latest = downloads.firstOrNull()
+        downloadBar.text = when {
+            running.size > 1 -> context.getString(R.string.download_running_many, running.size)
+            running.size == 1 -> running[0].let { download ->
+                download.percent?.let { context.getString(R.string.download_running_percent, download.name, it) }
+                    ?: context.getString(R.string.download_running, download.name)
+            }
+            latest?.state == Download.State.DONE -> context.getString(R.string.download_done, latest.name, BrowserDownloads.FOLDER)
+            latest?.state == Download.State.FAILED -> context.getString(R.string.download_failed, latest.name)
+            else -> ""
+        }
+        downloadBar.visibility = if (downloadBar.text.isEmpty()) View.GONE else View.VISIBLE
+        if (running.isEmpty() && latest != null) downloadBar.postDelayed(hideDownloadBar, DOWNLOAD_BAR_SHOWN_MS)
+    }
+
     /** The page fills the monitor while it shows something fullscreen or after F11. */
     private fun updateToolbarVisibility() {
         val fullScreen = tab?.page?.value?.fullScreen == true
@@ -324,5 +508,10 @@ class BrowserWindow(
 
     private companion object {
         const val PROGRESS_HEIGHT_PX = 3
+        const val DOWNLOAD_BAR_SHOWN_MS = 6000L
+        const val SEARCH_LABEL_CHARS = 24
+        const val ZOOM_LABEL_WIDTH_PX = 56
+        val ZOOM_IN_KEYS = setOf(KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_NUMPAD_ADD)
+        val ZOOM_OUT_KEYS = setOf(KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT)
     }
 }

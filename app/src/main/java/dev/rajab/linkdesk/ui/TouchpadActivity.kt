@@ -111,7 +111,11 @@ class TouchpadActivity : ComponentActivity() {
     // Android takes the mouse back whenever the window loses focus, e.g. for the notification shade.
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) captureMouse()
+        if (hasFocus) {
+            captureMouse()
+            // Android lets LinkDesk read the phone's clipboard only while it is on screen.
+            container.browser.clipboard.refreshFromPhone()
+        }
     }
 
     /** A physical keyboard's keys go to the monitor too; with a captured mouse, its back button navigates. */

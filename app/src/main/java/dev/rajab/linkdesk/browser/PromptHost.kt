@@ -203,6 +203,30 @@ internal class PromptHost(
         }
 
     /** A `<select>` list (single or multiple choice) or a page's own menu. */
+    // The picker opens on the phone; the monitor says so until a file is chosen.
+    override fun onFilePrompt(session: GeckoSession, prompt: PromptDelegate.FilePrompt) =
+        show(session, prompt, cancel = { prompt.dismiss() }) { entry, done ->
+            val onResult: (List<Uri>?) -> Unit = { uris ->
+                if (!prompt.isComplete) done(if (uris.isNullOrEmpty()) prompt.dismiss() else prompt.confirm(context, uris.toTypedArray()))
+            }
+            FilePicker.pick(
+                context,
+                prompt.mimeTypes,
+                multiple = prompt.type == PromptDelegate.FilePrompt.Type.MULTIPLE,
+                onResult = onResult,
+            )
+            card(siteTitle(prompt.title), context.getString(R.string.file_prompt_on_phone)) {
+                addButtons(
+                    entry,
+                    done,
+                    positive = context.getString(R.string.dialog_cancel) to {
+                        FilePicker.cancel(onResult)
+                        prompt.dismiss()
+                    },
+                )
+            }
+        }
+
     override fun onChoicePrompt(session: GeckoSession, prompt: ChoicePrompt) =
         show(session, prompt, cancel = { prompt.dismiss() }, dismissOnOutsideClick = true) { entry, done ->
             val multiple = prompt.type == ChoicePrompt.Type.MULTIPLE

@@ -47,6 +47,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Android lets LinkDesk read the phone's clipboard only while it is on screen.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) container.browser.clipboard.refreshFromPhone()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleUsbIntent(intent)

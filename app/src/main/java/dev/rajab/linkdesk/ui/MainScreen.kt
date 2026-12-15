@@ -1,6 +1,7 @@
 package dev.rajab.linkdesk.ui
 
 import android.content.ClipData
+import android.content.Intent
 import android.view.SurfaceView
 import android.widget.Toast
 import androidx.compose.foundation.clickable
@@ -58,6 +59,7 @@ import dev.rajab.linkdesk.R
 import dev.rajab.linkdesk.browser.BrowserHome
 import dev.rajab.linkdesk.browser.BrowserSession
 import dev.rajab.linkdesk.browser.BrowserWindows
+import dev.rajab.linkdesk.browser.Download
 import dev.rajab.linkdesk.display.ContentSource
 import dev.rajab.linkdesk.display.FrameRatePolicy
 import dev.rajab.linkdesk.display.DisplayMode
@@ -92,6 +94,7 @@ fun MainScreen(
     val contentSource by viewModel.contentSource.collectAsStateWithLifecycle()
     val browserSession by viewModel.browserSession.collectAsStateWithLifecycle()
     val browserWindows by viewModel.browserWindows.collectAsStateWithLifecycle()
+    val browserDownloads by viewModel.browserDownloads.collectAsStateWithLifecycle()
 
     Scaffold { padding ->
         Column(
@@ -144,6 +147,7 @@ fun MainScreen(
                     onHome = viewModel::browserHome,
                     onClose = viewModel::closeBrowser,
                 )
+                if (browserDownloads.isNotEmpty()) DownloadsList(browserDownloads)
             }
             SectionCard(stringResource(R.string.terminal_title)) {
                 SessionStatus(session)
@@ -336,6 +340,39 @@ private fun BrowserSection(
             )
             Button(onClick = { onOpen(address) }, enabled = address.isNotBlank()) {
                 Text(stringResource(R.string.action_go))
+            }
+        }
+    }
+}
+
+/** Recent downloads, with a way to open finished ones. */
+@Composable
+private fun DownloadsList(downloads: List<Download>) {
+    val context = LocalContext.current
+    Column {
+        Text(stringResource(R.string.downloads_title), style = MaterialTheme.typography.titleSmall)
+        for (download in downloads.take(5)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    when (download.state) {
+                        Download.State.RUNNING -> download.percent?.let { "${download.name} · $it%" } ?: "${download.name} · …"
+                        Download.State.DONE -> download.name
+                        Download.State.FAILED -> stringResource(R.string.download_failed, download.name)
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = if (download.state == Download.State.FAILED) MaterialTheme.colorScheme.error else Color.Unspecified,
+                    modifier = Modifier.weight(1f),
+                )
+                val uri = download.uri
+                if (download.state == Download.State.DONE && uri != null) {
+                    TextButton(onClick = {
+                        val intent = Intent(Intent.ACTION_VIEW)
+                            .setDataAndType(uri, context.contentResolver.getType(uri))
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        runCatching { context.startActivity(intent) }
+                    }) { Text(stringResource(R.string.action_open)) }
+                }
             }
         }
     }

@@ -46,6 +46,19 @@ class BrowserController(private val context: Context, private val sink: FrameSin
 
     override var extension: WebExtension? = null
         private set
+
+    override val downloads = BrowserDownloads(context)
+    override val clipboard = BrowserClipboard(context)
+    private val zoomStore = ZoomStore(context)
+
+    override fun zoomFor(site: String): Float = zoomStore.zoomFor(site)
+
+    override fun setZoom(site: String, zoom: Float) = zoomStore.setZoom(site, zoom)
+
+    override fun saveUrl(url: String, referrer: String?) {
+        val engine = runtime ?: return
+        downloads.saveUrl(engine, url, referrer)
+    }
     private val windows = mutableListOf<TabbedWindow>()
     private var active = -1
     private val _windows = MutableStateFlow(BrowserWindows(emptyList(), -1))
@@ -105,11 +118,12 @@ class BrowserController(private val context: Context, private val sink: FrameSin
         applyWindows()
     }
 
-    override fun newWindow() {
+    override fun newWindow(url: String?) {
         val window = addWindow(restored = null)
         active = windows.lastIndex
         applyWindows()
-        window.newTab()
+        window.newTab(url)
+        scheduleSave()
     }
 
     override fun closeWindow(window: TabbedWindow) {
@@ -244,6 +258,7 @@ class BrowserController(private val context: Context, private val sink: FrameSin
         runtime = it
         ProcessLifecycleOwner.get().lifecycle.addObserver(stayInForeground)
         installExtension(it)
+        FilePicker.clearOldUploads(context)
     }
 
     // Middle-click and Ctrl+click on links (assets/linkdesk/extension). Tabs opened before it is

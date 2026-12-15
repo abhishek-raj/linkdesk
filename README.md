@@ -124,6 +124,13 @@ explains Android's "restricted settings" step for apps not installed from Google
    their own tabs; one is on the monitor at a time: Ctrl+N opens one, Ctrl+Alt+←/→ switch,
    Ctrl+Shift+W closes one. The phone's Browser card lists every window's tabs; tap one to
    show it. Windows and tabs come back when the browser starts again.
+   **Right-click** opens a menu for the page, a selection, a text field, a link or an image
+   (open in a new tab or window, copy, paste, save, search, back, reload, view source).
+   **Zoom** with Ctrl+wheel,
+   Ctrl+= and Ctrl+−, or the **− 100% +** control in the toolbar; Ctrl+0 resets it, and each
+   site keeps its zoom. **Copy and paste** with Ctrl+C, Ctrl+X and Ctrl+V share the phone's
+   clipboard. **Downloads** are saved to Downloads/LinkDesk and listed on the phone, where
+   they can be opened; **file uploads** open the phone's file picker.
 9. **Save battery** limits the browser to 30 frames per second. When the phone gets warm,
    LinkDesk lowers the limit by itself (to 30, then 15) and says so. **Quit** stops the
    browser, the terminal session, monitor output and capture until you open LinkDesk again;
@@ -255,14 +262,22 @@ Protection), and Safe Browsing's malware and phishing lists are on.
 refuses every site permission request (camera, microphone, location, notifications). The app
 does not request Android camera, microphone or location permissions at all. Page dialogs
 (alerts, confirmations, prompts) name the site that opened them, so a page cannot pass one off
-as the browser's own. File and date pickers, extensions and downloads are not supported yet.
+as the browser's own. Date pickers and extensions are not supported yet.
 
-**Built-in extension.** Opening links in new tabs on middle-click and Ctrl+click is done by a
-small extension bundled in the app (`app/src/main/assets/linkdesk/extension`), as GeckoView
-leaves it to apps. Its script runs in every page but only reacts to the user's own clicks on links (not
-events a page makes up); the
-app opens only http and https addresses it sends. It is installed from the app's own files,
-never downloaded.
+**Downloads and uploads.** Downloads are saved through Android's MediaStore to
+Downloads/LinkDesk, which needs no storage permission; only successful (2xx) responses are
+saved. Files picked for an upload are copied to the app's private cache, each pick in its own
+folder, and cleared when the browser starts again.
+
+**Built-in extension.** A small extension bundled in the app
+(`app/src/main/assets/linkdesk/extension`) does what GeckoView leaves to apps: opening links
+in new tabs on middle-click and Ctrl+click, the right-click menu outside links and images,
+page zoom (`zoom.js`) and copy and paste (`clipboard.js`). Its scripts run in every page but
+only react to the user's own clicks and keys (not events a page makes up); the app opens only
+http and https addresses they send, and pastes only on the user's own Ctrl+V or menu choice.
+Text a page copies with `navigator.clipboard.writeText` (copy buttons) is passed on only right
+after the user's own click or key press.
+It is installed from the app's own files, never downloaded.
 
 **Saved tabs.** To restore windows and tabs, each tab's address, title and Gecko's saved state
 (history, scroll position and form data typed into pages) are kept in
@@ -364,6 +379,10 @@ Only one app can drive a DisplayLink adapter. If LinkDesk says another app is us
 that app; for DisplayLink Presenter, use **Settings › Apps › DisplayLink Presenter › Force stop**
 and clear its **Open by default** setting so it does not take the adapter when it is plugged in.
 
+If characters from a physical keyboard come out twice in other apps after updating LinkDesk,
+turn **LinkDesk input capture** off and on again in Accessibility settings: Android can keep
+the old version's service attached after an update.
+
 ## Known limitations
 
 - Dead keys (compose accents) are ignored; OSC 52 clipboard is not supported yet.
@@ -377,9 +396,11 @@ and clear its **Open by default** setting so it does not take the adapter when i
 - Frames are rendered and compressed on the CPU.
 - Google Play would require an accessibility-use declaration; the app is meant for
   sideloading for now.
-- The browser has no extensions, downloads, page zoom, site permissions, or file and date
-  pickers yet, and windows are shown one at a time. The monitor size reported to pages
-  applies after restarting the app.
+- The browser has no extensions, site permissions or date pickers yet, and windows are shown
+  one at a time. Page zoom scales the page with CSS, so a few sites lay out differently than
+  in Firefox. Android only lets the app read the phone's clipboard while LinkDesk is in front,
+  so text copied in another app reaches the browser once LinkDesk has been opened again. The
+  monitor size reported to pages applies after restarting the app.
 
 ## License
 

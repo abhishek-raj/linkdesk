@@ -35,6 +35,8 @@ android {
                     arguments += listOf(
                         "-DDLSDK_ROOT=${displayLinkSdk.absolutePath}",
                         "-DLIBUSB_ROOT=${libusbSource.absolutePath}",
+                        // Load at 16 KB alignment, for devices with 16 KB memory pages (Android 15+).
+                        "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
                     )
                 }
             }
@@ -43,6 +45,10 @@ android {
 
     // Matches the toolchain that termux-android-dev sets up for building on the phone.
     ndkVersion = "27.2.12479018"
+
+    // Termux's terminal library ships libtermux.so (4 KB pages) for starting local shells
+    // through TerminalSession, which LinkDesk never uses: it only uses the emulator.
+    packaging.jniLibs.excludes += "**/libtermux.so"
 
     if (displayLinkEnabled) {
         externalNativeBuild {

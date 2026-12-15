@@ -13,6 +13,9 @@ object UrlInput {
         if (input.isEmpty()) return null
         if (SCHEME.containsMatchIn(input) && !input.contains(' ')) return input
         val looksLikeHost = !input.contains(' ') && (input.contains('.') || input.startsWith("localhost"))
-        return if (looksLikeHost) "https://$input" else SEARCH_URL + URLEncoder.encode(input, "UTF-8")
+        return if (looksLikeHost) "https://$input" else searchUri(input)
     }
+
+    /** A web search for [text], whatever it looks like. */
+    fun searchUri(text: String): String = SEARCH_URL + URLEncoder.encode(text.trim(), "UTF-8")
 }

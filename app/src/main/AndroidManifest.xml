@@ -35,6 +35,12 @@
         </activity>
 
         <activity
+            android:name=".browser.FilePickerActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity
             android:name=".ui.PermissionsActivity"
             android:exported="false"
             android:label="@string/permissions_title" />

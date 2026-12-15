@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebResponse
 import java.io.Closeable
 
 /** A window's tabs in order and which one is selected (-1 only while it has none). */
@@ -35,7 +36,8 @@ class TabbedWindow(
     restored: SavedWindow? = null,
 ) : BrowserSession.Host, Closeable {
     interface Controller {
-        fun newWindow()
+        /** Opens a new window on the monitor, with [url] or the home page. */
+        fun newWindow(url: String?)
 
         fun closeWindow(window: TabbedWindow)
 
@@ -47,6 +49,16 @@ class TabbedWindow(
 
         /** LinkDesk's built-in extension, once installed. */
         val extension: WebExtension?
+
+        val downloads: BrowserDownloads
+        val clipboard: BrowserClipboard
+
+        /** Downloads [url], e.g. "Save image", as if from [referrer]'s page. */
+        fun saveUrl(url: String, referrer: String?)
+
+        fun zoomFor(site: String): Float
+
+        fun setZoom(site: String, zoom: Float)
     }
 
     private val tabList = TabList<BrowserSession>()
@@ -150,7 +162,18 @@ class TabbedWindow(
 
     fun selectNumber(number: Int) = changeSelection { tabList.selectNumber(number) }
 
-    fun newWindow() = controller.newWindow()
+    fun newWindow(url: String? = null) = controller.newWindow(url)
+
+    /** Where the pointer is on this window's screen, for placing the right-click menu. */
+    fun pointer(): Pair<Float, Float> = input.pointerX to input.pointerY
+
+    /** Opens [url] in a new tab right after [opener], in the background unless [foreground]. */
+    fun openInNewTab(opener: BrowserSession, url: String, foreground: Boolean) = onOpenInNewTab(opener, url, foreground)
+
+    val downloads: BrowserDownloads get() = controller.downloads
+    val clipboard: BrowserClipboard get() = controller.clipboard
+
+    fun saveUrl(url: String, referrer: String?) = controller.saveUrl(url, referrer)
 
     fun closeWindow() = controller.closeWindow(this)
 
@@ -193,6 +216,22 @@ class TabbedWindow(
         applySelection()
         controller.onChanged()
     }
+
+    override fun onContextMenu(tab: BrowserSession, element: GeckoSession.ContentDelegate.ContextElement) {
+        if (tab === tabList.selected) view.showContextMenu(tab, element)
+    }
+
+    override fun onPageMenu(tab: BrowserSession, selection: String, editable: Boolean) {
+        if (tab === tabList.selected) view.showContextMenu(tab, element = null, selection = selection, editable = editable)
+    }
+
+    override fun onDownload(response: WebResponse) = controller.downloads.save(response)
+
+    override fun zoomFor(site: String): Float = controller.zoomFor(site)
+
+    override fun setZoom(site: String, zoom: Float) = controller.setZoom(site, zoom)
+
+    override fun onCopied(text: String) = controller.clipboard.onCopiedInPage(text)
 
     /** The built-in extension was installed: every tab takes its requests. */
     fun attach(extension: WebExtension) = tabList.tabs.forEach { it.attach(extension) }

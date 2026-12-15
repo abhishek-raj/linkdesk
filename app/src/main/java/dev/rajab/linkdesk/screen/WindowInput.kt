@@ -27,6 +27,10 @@ class WindowInput(private val screen: VirtualScreen, private val window: () -> V
     // e.g. for Ctrl+click and Shift+click.
     private var metaState = 0
 
+    /** Where the pointer is, in screen pixels. */
+    val pointerX: Float get() = pointer.x
+    val pointerY: Float get() = pointer.y
+
     /** Key presses delivered, and how many the window handled. */
     var keysDelivered = 0
         private set
