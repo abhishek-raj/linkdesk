@@ -10,8 +10,8 @@
     <string name="field_host">Host</string>
     <string name="field_port">Port</string>
     <string name="field_username">Username</string>
-    <string name="field_width">Width without monitor</string>
-    <string name="field_height">Height without monitor</string>
+    <string name="field_width">Width (no monitor)</string>
+    <string name="field_height">Height (no monitor)</string>
 
     <string name="text_size_label">Text size</string>
     <string name="text_size_value">%1$d px</string>
@@ -136,7 +136,7 @@
 
     <string name="monitor_title">Monitor</string>
     <string name="action_quit">Quit</string>
-    <string name="save_battery_switch">Save battery: browser at 30 frames per second</string>
+    <string name="save_battery_switch">Save battery (browser at 30 fps)</string>
     <string name="save_battery_hint">Less heat and battery use; scrolling and video look less smooth. The page\'s own animations follow after LinkDesk restarts.</string>
     <string name="thermal_limited">The phone is warm, so the browser is limited to %1$d frames per second for now.</string>
     <string name="terminal_title">Terminal</string>
@@ -146,7 +146,8 @@
     <string name="screens_hint">Each monitor shows one thing; ← and → set their order, left to right, which the mouse follows. Tap a monitor to give it the keyboard and preview (or press Ctrl+Alt+Shift+← or →). Ctrl+Alt+Shift+PgUp or PgDn moves what it shows to the previous or next monitor, and Ctrl+Alt+T opens a terminal on it.</string>
     <string name="screen_monitor">Monitor %1$d</string>
     <string name="screens_hint_one">What the monitor shows, and its resolution, which stays with this monitor.</string>
-    <string name="action_identify_monitors">Identify</string>
+    <string name="action_identify_monitors">Identify monitors</string>
+    <string name="screen_shows">Shows</string>
     <string name="screen_monitor_off">%1$s is off: it gets no picture, saving USB bandwidth and battery.</string>
     <string name="screen_monitor_unnamed">A monitor</string>
     <string name="screen_nothing">Nothing</string>

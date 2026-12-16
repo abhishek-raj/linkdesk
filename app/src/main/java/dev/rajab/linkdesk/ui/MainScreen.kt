@@ -42,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
@@ -148,7 +149,8 @@ fun MainScreen(
                         onIdentify = viewModel::identifyMonitors,
                     )
                 }
-                SourceSection(contentSource, onSelect = viewModel::selectSource)
+                // With monitors, each one's row picks what it shows.
+                if (monitors.isEmpty()) SourceSection(contentSource, onSelect = viewModel::selectSource)
                 DisplayLinkSection(
                     state = displayLink,
                     enabled = displayLinkEnabled,
@@ -397,15 +399,12 @@ private fun ScreensSection(
     onIdentify: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                stringResource(if (monitors.size > 1) R.string.screens_hint else R.string.screens_hint_one),
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.weight(1f),
-            )
-            if (monitors.isNotEmpty()) {
-                OutlinedButton(onClick = onIdentify) { Text(stringResource(R.string.action_identify_monitors)) }
-            }
+        Text(
+            stringResource(if (monitors.size > 1) R.string.screens_hint else R.string.screens_hint_one),
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (monitors.isNotEmpty()) {
+            OutlinedButton(onClick = onIdentify) { Text(stringResource(R.string.action_identify_monitors)) }
         }
         monitors.forEachIndexed { index, monitor ->
             val screen = state.screens.firstOrNull { it.id == monitor.id }
@@ -417,28 +416,31 @@ private fun ScreensSection(
                             onClick = { onFocus(monitor.id) },
                             label = { Text(stringResource(R.string.screen_monitor, monitor.number)) },
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            monitor.identity.name,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Spacer(Modifier.weight(1f))
                         if (monitors.size > 1) {
-                            TextButton(onClick = { onMove(monitor.id, -1) }, enabled = index > 0) { Text("←") }
-                            TextButton(onClick = { onMove(monitor.id, 1) }, enabled = index < monitors.lastIndex) { Text("→") }
+                            // One glyph, turned round for left, so both arrows are the same size.
+                            TextButton(onClick = { onMove(monitor.id, -1) }, enabled = index > 0) {
+                                Text("→", style = MaterialTheme.typography.titleLarge, modifier = Modifier.rotate(180f))
+                            }
+                            TextButton(onClick = { onMove(monitor.id, 1) }, enabled = index < monitors.lastIndex) {
+                                Text("→", style = MaterialTheme.typography.titleLarge)
+                            }
                         }
                         Switch(checked = true, onCheckedChange = { onMonitorOn(monitor.identity.key, it) })
                     }
-                    ScreenItemPicker(
-                        item = screen?.item,
-                        terminals = terminals,
-                        windows = windows,
-                        onPick = { onShow(monitor.id, it) },
-                        onBrowser = { onShowBrowser(monitor.id) },
-                        onNewTerminal = { onNewTerminal(monitor.id) },
-                    )
+                    if (monitor.identity.name.isNotEmpty()) {
+                        Text(monitor.identity.name, style = MaterialTheme.typography.bodySmall)
+                    }
+                    LabeledControl(stringResource(R.string.screen_shows)) {
+                        ScreenItemPicker(
+                            item = screen?.item,
+                            terminals = terminals,
+                            windows = windows,
+                            onPick = { onShow(monitor.id, it) },
+                            onBrowser = { onShowBrowser(monitor.id) },
+                            onNewTerminal = { onNewTerminal(monitor.id) },
+                        )
+                    }
                     MonitorModePicker(monitor.modes.all, modes[monitor.identity.key], monitor.mode) { onModeChange(monitor.id, it) }
                 }
             }
@@ -458,6 +460,15 @@ private fun ScreensSection(
     }
 }
 
+/** A label and a control, lined up with the others: labels on the left, controls one width. */
+@Composable
+private fun LabeledControl(label: String, control: @Composable () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, modifier = Modifier.weight(0.35f))
+        Box(Modifier.weight(0.65f)) { control() }
+    }
+}
+
 @Composable
 private fun ScreenItemPicker(
     item: DeskItem?,
@@ -470,7 +481,7 @@ private fun ScreenItemPicker(
     var expanded by remember { mutableStateOf(false) }
     val windowNumber = { id: Int -> windows.windows.indexOfFirst { it.id == id } + 1 }
     Box {
-        OutlinedButton(onClick = { expanded = true }) {
+        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
             Text(
                 when (item) {
                     is DeskItem.Terminal -> stringResource(R.string.screen_terminal, item.number)
@@ -895,10 +906,9 @@ private fun MonitorModePicker(
     // A saved mode the monitor does not support behaves like automatic.
     val selected = requested?.takeIf { it in modes }
     val auto = stringResource(R.string.monitor_mode_auto, describe(current))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.monitor_mode_label), modifier = Modifier.weight(1f))
+    LabeledControl(stringResource(R.string.monitor_mode_label)) {
         Box {
-            OutlinedButton(onClick = { expanded = true }) {
+            OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
                 Text(if (selected == null) auto else describe(selected))
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
