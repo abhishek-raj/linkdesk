@@ -137,6 +137,7 @@ class TabbedWindow(
         if (index < 0) return
         closedTabs.addLast(index to tab.toSaved())
         if (closedTabs.size > MAX_CLOSED_TABS) closedTabs.removeFirst()
+        view.onTabClosing(tab)
         tab.close()
         if (tabList.size == 0) {
             // The window goes with its last tab, unless it is the only one; that gets a new tab.
@@ -160,6 +161,7 @@ class TabbedWindow(
         for (tab in tabList.tabs.asReversed()) {
             closedTabs.addLast(tabList.indexOf(tab) to tab.toSaved())
             tabList.remove(tab)
+            view.onTabClosing(tab)
             tab.close()
         }
         while (closedTabs.size > MAX_CLOSED_TABS) closedTabs.removeFirst()
@@ -216,7 +218,10 @@ class TabbedWindow(
         return tab
     }
 
-    override fun onChanged(tab: BrowserSession) = controller.onChanged()
+    override fun onChanged(tab: BrowserSession) {
+        view.onTabChanged(tab)
+        controller.onChanged()
+    }
 
     override fun onOpenInNewTab(opener: BrowserSession, url: String, foreground: Boolean) {
         if (tabList.indexOf(opener) < 0) return

@@ -22,6 +22,10 @@
     <string name="action_forget_host_key">Forget saved host key</string>
     <string name="action_copy_key">Copy key</string>
     <string name="dialog_site_says">%1$s says</string>
+    <string name="drm_title">Allow %1$s to play DRM-controlled content?</string>
+    <string name="drm_message">Streaming services such as Prime Video and Netflix need this. It uses the phone\'s Widevine, which gives the site an identifier for this phone. LinkDesk remembers if you allow it.</string>
+    <string name="drm_allow">Allow</string>
+    <string name="drm_not_now">Not now</string>
     <string name="dialog_ok">OK</string>
     <string name="dialog_cancel">Cancel</string>
     <string name="dialog_sign_in">Sign in</string>

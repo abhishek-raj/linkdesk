@@ -3,6 +3,7 @@ package dev.rajab.linkdesk.browser
 import android.app.Presentation
 import android.content.Context
 import android.content.res.ColorStateList
+import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
 import android.util.TypedValue
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 
@@ -67,6 +69,35 @@ class BrowserWindow(
     // Where the page's dialogs are shown, above the page.
     private lateinit var dialogLayer: FrameLayout
     private lateinit var prompts: PromptHost
+
+    // Site permissions. Only playing DRM-controlled content is asked for, on the monitor; every
+    // other request (camera, location, notifications...) is refused, as GeckoView does without a
+    // delegate.
+    private val permissions = object : GeckoSession.PermissionDelegate {
+        // A tab's requests for a site while it is being asked share the answer: players ask
+        // several times. Each tab gets its own question, which goes if the tab leaves the site.
+        private val pending = mutableMapOf<Pair<GeckoSession, String>, MutableList<GeckoResult<Int>>>()
+
+        override fun onContentPermissionRequest(
+            session: GeckoSession,
+            perm: GeckoSession.PermissionDelegate.ContentPermission,
+        ): GeckoResult<Int>? {
+            if (perm.permission != GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS) return null
+            val allow = GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+            if (perm.value == allow) return GeckoResult.fromValue(allow)
+            val site = session to runCatching { Uri.parse(perm.uri).let { "${it.scheme}://${it.host}" } }.getOrDefault(perm.uri)
+            val result = GeckoResult<Int>()
+            pending[site]?.let { waiting ->
+                waiting += result
+                return result
+            }
+            pending[site] = mutableListOf(result)
+            prompts.askDrm(session, perm.uri).accept { answer ->
+                pending.remove(site)?.forEach { it.complete(answer ?: GeckoSession.PermissionDelegate.ContentPermission.VALUE_PROMPT) }
+            }
+            return result
+        }
+    }
     private var scope: CoroutineScope? = null
     private var tabJob: Job? = null
 
@@ -228,13 +259,27 @@ class BrowserWindow(
         scope?.cancel()
         scope = null
         tabJob = null
-        owner.tabs.value.tabs.forEach { if (it.session.promptDelegate === prompts) it.session.promptDelegate = null }
+        owner.tabs.value.tabs.forEach {
+            if (it.session.promptDelegate === prompts) it.session.promptDelegate = null
+            if (it.session.permissionDelegate === permissions) it.session.permissionDelegate = null
+        }
         super.onStop()
     }
 
-    /** A tab joined this window: its dialogs show here. */
+    /** [tab] is closing: questions it asked are withdrawn. */
+    fun onTabClosing(tab: BrowserSession) {
+        if (::prompts.isInitialized) prompts.withdrawPermissionQuestions(tab.session, null)
+    }
+
+    /** [tab]'s page changed: questions for a site it left are withdrawn. */
+    fun onTabChanged(tab: BrowserSession) {
+        if (::prompts.isInitialized) prompts.withdrawPermissionQuestions(tab.session, tab.page.value.url)
+    }
+
+    /** A tab joined this window: its dialogs and permission questions show here. */
     fun attach(tab: BrowserSession) {
         tab.session.promptDelegate = prompts
+        tab.session.permissionDelegate = permissions
     }
 
     /** Shows [newTab]'s page, or none. */

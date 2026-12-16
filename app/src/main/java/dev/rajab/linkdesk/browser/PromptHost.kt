@@ -22,6 +22,7 @@ import dev.rajab.linkdesk.R
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission
 import org.mozilla.geckoview.GeckoSession.PromptDelegate
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.BasePrompt
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.ChoicePrompt
@@ -43,21 +44,36 @@ internal class PromptHost(
     /** A dialog is about to show for [GeckoSession]'s page, e.g. to switch to its tab first. */
     private val onShowing: (GeckoSession) -> Unit = {},
 ) : PromptDelegate {
-    private class Shown(
+    /** A dialog, shown or waiting, answered with an [R]: a page prompt's response, or a permission. */
+    private class Shown<R>(
         val session: GeckoSession,
-        val prompt: BasePrompt,
-        val result: GeckoResult<PromptResponse>,
-        val cancel: () -> PromptResponse,
+        /** Whether it no longer needs an answer, e.g. the page withdrew it. */
+        val isComplete: () -> Boolean,
+        val result: GeckoResult<R>,
+        val cancel: () -> R,
     ) {
         // Keyboard behaviour, set while the dialog is built.
-        var enter: (() -> PromptResponse)? = null
+        var enter: (() -> R)? = null
         var fields: List<EditText> = emptyList()
         var list: ChoiceList? = null
+        var chooser: (() -> (() -> R)?)? = null
+
+        /** Answers as Esc does. */
+        fun cancelAnswer(): () -> Unit = { result.complete(cancel()) }
+
+        /** The answer Enter gives, if any: the highlighted list entry, or the main button. */
+        fun enterAnswer(): (() -> Unit)? {
+            val respond = chooser?.invoke() ?: enter ?: return null
+            return { result.complete(respond()) }
+        }
     }
 
-    // Prompts wait here while another one is shown.
-    private val waiting = ArrayDeque<Pair<Shown, () -> View>>()
-    private var shown: Shown? = null
+    // Permission questions, shown or waiting, and the site each asks for.
+    private val permissionQuestions = mutableMapOf<Shown<*>, String>()
+
+    // Dialogs wait here while another one is shown.
+    private val waiting = ArrayDeque<Pair<Shown<*>, () -> View>>()
+    private var shown: Shown<*>? = null
 
     val isShowing: Boolean get() = shown != null
 
@@ -83,10 +99,10 @@ internal class PromptHost(
         // Holding Esc or Enter must not close the next dialog too.
         val firstPress = down && event.repeatCount == 0
         when (event.keyCode) {
-            KeyEvent.KEYCODE_ESCAPE -> if (firstPress) closeByKey(current, current.cancel(), event.keyCode)
+            KeyEvent.KEYCODE_ESCAPE -> if (firstPress) closeByKey(current, current.cancelAnswer(), event.keyCode)
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                val respond = current.list?.chosen() ?: current.enter
-                if (firstPress && respond != null) closeByKey(current, respond(), event.keyCode)
+                val answer = current.enterAnswer()
+                if (firstPress && answer != null) closeByKey(current, answer, event.keyCode)
             }
             KeyEvent.KEYCODE_TAB -> {
                 val fields = current.fields
@@ -105,9 +121,9 @@ internal class PromptHost(
         return true
     }
 
-    private fun closeByKey(entry: Shown, response: PromptResponse, closingKey: Int) {
+    private fun closeByKey(entry: Shown<*>, answer: () -> Unit, closingKey: Int) {
         releaseToSwallow = closingKey
-        finish(entry, response)
+        finish(entry, answer)
     }
 
     override fun onAlertPrompt(session: GeckoSession, prompt: PromptDelegate.AlertPrompt) =
@@ -280,6 +296,7 @@ internal class PromptHost(
                     )
                 } else {
                     entry.list = list
+                    entry.chooser = { list.chosen() }
                     list.highlightInitial()
                 }
             }
@@ -290,28 +307,80 @@ internal class PromptHost(
         prompt: BasePrompt,
         cancel: () -> PromptResponse,
         dismissOnOutsideClick: Boolean = false,
-        build: (entry: Shown, done: (PromptResponse) -> Unit) -> View,
+        build: (entry: Shown<PromptResponse>, done: (PromptResponse) -> Unit) -> View,
     ): GeckoResult<PromptResponse> {
         val result = GeckoResult<PromptResponse>()
-        val entry = Shown(session, prompt, result, cancel)
+        val entry = Shown(session, prompt::isComplete, result, cancel)
         prompt.setDelegate(
             object : PromptDelegate.PromptInstanceDelegate {
                 // The page withdrew the prompt, e.g. by navigating away.
                 override fun onPromptDismiss(prompt: BasePrompt) = withdraw(entry)
             },
         )
+        enqueue(entry, dismissOnOutsideClick, build)
+        return result
+    }
+
+    /**
+     * Asks whether the site of [uri], shown in [session], may play DRM-controlled content (it uses
+     * the phone's Widevine, which identifies the device to the site's licence server). Answers
+     * with a [ContentPermission] value: allowed (Gecko remembers it for the site) or asked again
+     * next time.
+     */
+    fun askDrm(session: GeckoSession, uri: String): GeckoResult<Int> {
+        val result = GeckoResult<Int>()
+        var answered = false
+        val entry = Shown(session, { answered }, result, cancel = { ContentPermission.VALUE_PROMPT })
+        result.accept { answered = true }
+        val host = hostOf(uri) ?: uri
+        permissionQuestions[entry] = host
+        enqueue(entry, dismissOnOutsideClick = false) { shownEntry, done ->
+            card(context.getString(R.string.drm_title, host), context.getString(R.string.drm_message)) {
+                // A page may ask at any moment: a key or click meant for the page must not allow
+                // it, so Enter means "Not now" and Allow takes clicks only after a moment.
+                addButtons(
+                    shownEntry,
+                    done,
+                    positive = context.getString(R.string.drm_allow) to { ContentPermission.VALUE_ALLOW },
+                    negative = context.getString(R.string.drm_not_now) to { ContentPermission.VALUE_PROMPT },
+                    enterIsNegative = true,
+                    positiveDelayMs = PERMISSION_ALLOW_DELAY_MS,
+                )
+            }
+        }
+        return result
+    }
+
+    /**
+     * Withdraws [session]'s permission questions (answered "Not now"): all of them if [url] is
+     * null (its tab is closing), else those for another site than [url]'s.
+     */
+    fun withdrawPermissionQuestions(session: GeckoSession, url: String?) {
+        val host = url?.let(::hostOf)
+        permissionQuestions.entries
+            .filter { (entry, asked) -> entry.session === session && (url == null || asked != host) }
+            .map { it.key }
+            .forEach(::withdraw)
+    }
+
+    private fun hostOf(uri: String): String? = runCatching { Uri.parse(uri).host }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    private fun <R> enqueue(
+        entry: Shown<R>,
+        dismissOnOutsideClick: Boolean,
+        build: (entry: Shown<R>, done: (R) -> Unit) -> View,
+    ) {
         val content = {
-            build(entry) { response -> finish(entry, response) }.also { card ->
-                if (dismissOnOutsideClick) layer.setOnClickListener { finish(entry, cancel()) } else layer.setOnClickListener(null)
+            build(entry) { response -> finish(entry) { entry.result.complete(response) } }.also { card ->
+                if (dismissOnOutsideClick) layer.setOnClickListener { finish(entry, entry.cancelAnswer()) } else layer.setOnClickListener(null)
                 // Clicks on the card must not reach the layer behind it.
                 card.isClickable = true
             }
         }
         if (shown == null) present(entry, content) else waiting.addLast(entry to content)
-        return result
     }
 
-    private fun present(entry: Shown, content: () -> View) {
+    private fun present(entry: Shown<*>, content: () -> View) {
         shown = entry
         onShowing(entry.session)
         layer.removeAllViews()
@@ -325,24 +394,26 @@ internal class PromptHost(
         )
     }
 
-    private fun finish(entry: Shown, response: PromptResponse) {
+    private fun finish(entry: Shown<*>, answer: () -> Unit) {
         if (shown !== entry) return
-        entry.result.complete(response)
+        answer()
         close(entry)
     }
 
     // GeckoView no longer waits for the answer, but every result is still completed once. A
     // prompt must not be answered twice, which GeckoView treats as an error.
-    private fun withdraw(entry: Shown) {
-        val answerable = !entry.prompt.isComplete
+    private fun withdraw(entry: Shown<*>) {
+        val answerable = !entry.isComplete()
         if (shown === entry) {
-            if (answerable) finish(entry, entry.cancel()) else close(entry)
+            if (answerable) finish(entry, entry.cancelAnswer()) else close(entry)
         } else if (waiting.removeAll { it.first === entry } && answerable) {
-            entry.result.complete(entry.cancel())
+            entry.cancelAnswer()()
         }
+        permissionQuestions.remove(entry)
     }
 
-    private fun close(entry: Shown) {
+    private fun close(entry: Shown<*>) {
+        permissionQuestions.remove(entry)
         if (shown !== entry) return
         shown = null
         layer.removeAllViews()
@@ -397,11 +468,13 @@ internal class PromptHost(
         }
 
     /** Adds the dialog's buttons; Enter presses [positive]. */
-    private fun LinearLayout.addButtons(
-        entry: Shown,
-        done: (PromptResponse) -> Unit,
-        positive: Pair<String, () -> PromptResponse>,
-        negative: Pair<String, () -> PromptResponse>? = null,
+    private fun <R> LinearLayout.addButtons(
+        entry: Shown<R>,
+        done: (R) -> Unit,
+        positive: Pair<String, () -> R>,
+        negative: Pair<String, () -> R>? = null,
+        enterIsNegative: Boolean = false,
+        positiveDelayMs: Long = 0,
     ) {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -409,9 +482,14 @@ internal class PromptHost(
             setPadding(0, ROW_PADDING_PX, 0, 0)
         }
         negative?.let { (label, respond) -> row.addView(dialogButton(label) { done(respond()) }) }
-        row.addView(dialogButton(positive.first) { done(positive.second()) })
+        val positiveButton = dialogButton(positive.first) { done(positive.second()) }
+        if (positiveDelayMs > 0) {
+            positiveButton.isEnabled = false
+            positiveButton.postDelayed({ positiveButton.isEnabled = true }, positiveDelayMs)
+        }
+        row.addView(positiveButton)
         addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        entry.enter = positive.second
+        entry.enter = if (enterIsNegative) negative?.second else positive.second
     }
 
     private fun dialogButton(label: String, onClick: () -> Unit) = Button(context).apply {
@@ -450,6 +528,7 @@ internal class PromptHost(
     }
 
     private companion object {
+        const val PERMISSION_ALLOW_DELAY_MS = 1_000L
         const val CARD_WIDTH_PX = 480
         const val LIST_WIDTH_PX = 400
         const val CARD_PADDING_PX = 20

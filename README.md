@@ -293,9 +293,17 @@ offers to continue without. Tracking protection blocks ads, analytics, social tr
 cryptominers and fingerprinters, third-party cookies are isolated per site (Total Cookie
 Protection), and Safe Browsing's malware and phishing lists are on.
 
-**Safe defaults today.** LinkDesk installs no permission handler yet, and GeckoView then
-refuses every site permission request (camera, microphone, location, notifications). The app
-does not request Android camera, microphone or location permissions at all. Page dialogs
+**Safe defaults today.** Every site permission request (camera, microphone, location,
+notifications) is refused, except playing DRM-controlled content, which is asked on the
+monitor. The app does not request Android camera, microphone or location permissions at all.
+
+**DRM-controlled content.** Streaming services (Prime Video, Netflix and the like) need
+Widevine. The first time a site asks for it, the monitor asks **Allow** or **Not now**; Gecko
+remembers **Allow** for that site. GeckoView uses the phone's Widevine at its software level
+(L3), so videos decode into ordinary frames that LinkDesk can send to the monitor; hardware-
+protected (L1) video could not be shown there. Services limit the picture quality they send to
+software Widevine, typically to SD or 720p. Widevine gives each site an identifier for the
+phone, which is why it is asked first. Page dialogs
 (alerts, confirmations, prompts) name the site that opened them, so a page cannot pass one off
 as the browser's own. Date pickers and extensions are not supported yet.
 
@@ -434,8 +442,9 @@ the old version's service attached after an update.
 - Frames are rendered and compressed on the CPU.
 - Google Play would require an accessibility-use declaration; the app is meant for
   sideloading for now.
-- The browser has no extensions, site permissions or date pickers yet, and each monitor shows
-  one window at a time. Page zoom scales the page with CSS, so a few sites lay out differently than
+- The browser has no extensions, site permission settings or date pickers yet, and each
+  monitor shows one window at a time. A site allowed to play DRM-controlled content cannot be
+  disallowed again yet, short of clearing LinkDesk's data. Page zoom scales the page with CSS, so a few sites lay out differently than
   in Firefox. Android only lets the app read the phone's clipboard while LinkDesk is in front,
   so text copied in another app reaches the browser once LinkDesk has been opened again. The
   monitor size reported to pages applies after restarting the app.
