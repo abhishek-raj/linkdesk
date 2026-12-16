@@ -212,6 +212,14 @@ class BrowserController(private val context: Context) : TabbedWindow.Controller 
         windows.forEach { it.screen.maxFps = effectiveFps }
     }
 
+    // Whether videos in several windows play at once; read when the browser engine starts.
+    private var severalVideos = true
+
+    /** Whether videos in several windows play at once, from when the browser engine next starts. */
+    fun setSeveralVideos(enabled: Boolean) {
+        severalVideos = enabled
+    }
+
     /** The size new windows start at, and that pages are told the screen has (when the engine starts). */
     fun setDefaultSize(newSize: FrameSize) {
         size = newSize
@@ -249,7 +257,7 @@ class BrowserController(private val context: Context) : TabbedWindow.Controller 
 
     private fun runtime(): GeckoRuntime = runtime ?: GeckoRuntime.create(
         context,
-        DesktopProfile.apply(GeckoRuntimeSettings.Builder(), context.filesDir, size, chosenFps)
+        DesktopProfile.apply(GeckoRuntimeSettings.Builder(), context.filesDir, size, chosenFps, severalVideos)
             .consoleOutput(false)
             // Each site in its own content process (site isolation), as in desktop Firefox.
             .fissionEnabled(true)

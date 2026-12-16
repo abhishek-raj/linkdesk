@@ -168,6 +168,9 @@ class AppContainer(context: Context) {
             }.distinctUntilChanged().collect(browser::setDefaultSize)
         }
         appScope.launch {
+            settingsRepository.settings.map { it.severalVideos }.distinctUntilChanged().collect(browser::setSeveralVideos)
+        }
+        appScope.launch {
             settingsRepository.settings
                 .map { it.fullRedraw }
                 .distinctUntilChanged()

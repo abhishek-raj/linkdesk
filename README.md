@@ -297,6 +297,11 @@ Protection), and Safe Browsing's malware and phishing lists are on.
 notifications) is refused, except playing DRM-controlled content, which is asked on the
 monitor. The app does not request Android camera, microphone or location permissions at all.
 
+**Several videos at once.** Videos in different windows (one on each monitor, say) play
+together, as on a desktop. **Play several videos at once** in the Browser card turns that off,
+so that starting one pauses the others as in Firefox on Android; Gecko reads it when its engine
+starts, so a change applies once Android has closed LinkDesk.
+
 **DRM-controlled content.** Streaming services (Prime Video, Netflix and the like) need
 Widevine. The first time a site asks for it, the monitor asks **Allow** or **Not now**; Gecko
 remembers **Allow** for that site. GeckoView uses the phone's Widevine at its software level

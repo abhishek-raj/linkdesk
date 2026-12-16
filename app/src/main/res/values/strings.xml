@@ -22,6 +22,8 @@
     <string name="action_forget_host_key">Forget saved host key</string>
     <string name="action_copy_key">Copy key</string>
     <string name="dialog_site_says">%1$s says</string>
+    <string name="several_videos_switch">Play several videos at once</string>
+    <string name="several_videos_hint">Videos in different windows play together, as on a desktop. When off, starting one pauses the others, as Firefox on Android does. A change applies when LinkDesk starts again (after Android has closed it, e.g. Force stop).</string>
     <string name="drm_title">Allow %1$s to play DRM-controlled content?</string>
     <string name="drm_message">Streaming services such as Prime Video and Netflix need this. It uses the phone\'s Widevine, which gives the site an identifier for this phone. LinkDesk remembers if you allow it.</string>
     <string name="drm_allow">Allow</string>

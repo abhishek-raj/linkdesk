@@ -19,8 +19,12 @@ internal object DesktopProfile {
     /** One CSS pixel per monitor pixel, as on a desktop at 100% scaling. */
     private const val DENSITY = 1.0f
 
-    /** Gecko preferences, which GeckoView only accepts through a config file. */
-    fun prefs(frameRate: Int): Map<String, Int> = linkedMapOf(
+    /**
+     * Gecko preferences, which GeckoView only accepts through a config file. With
+     * [severalVideos], videos in several windows play at once, as on a desktop; otherwise
+     * starting one pauses the others, as Firefox on Android does.
+     */
+    fun prefs(frameRate: Int, severalVideos: Boolean = true): Map<String, Any> = linkedMapOf<String, Any>(
         // CSS `(pointer: fine)` and `(hover: hover)`: a mouse rather than a finger.
         "ui.primaryPointerCapabilities" to (POINTER_FINE or POINTER_HOVER),
         "ui.allPointerCapabilities" to (POINTER_FINE or POINTER_HOVER),
@@ -32,24 +36,26 @@ internal object DesktopProfile {
     ).apply {
         // How often Gecko draws, animations included; -1 follows the display.
         if (frameRate < FrameRatePolicy.NORMAL_FPS) put("layout.frame_rate", frameRate)
+        if (severalVideos) put("media.audioFocus.management", false)
     }
 
-    fun configYaml(frameRate: Int): String = buildString {
+    fun configYaml(frameRate: Int, severalVideos: Boolean = true): String = buildString {
         appendLine("prefs:")
-        prefs(frameRate).forEach { (name, value) -> appendLine("  $name: $value") }
+        prefs(frameRate, severalVideos).forEach { (name, value) -> appendLine("  $name: $value") }
     }
 
     /**
-     * [screen] is reported to pages as the screen size, and Gecko draws at most [frameRate] times a
-     * second; both stay fixed until the app restarts.
+     * [screen] is reported to pages as the screen size, Gecko draws at most [frameRate] times a
+     * second, and [severalVideos] lets videos play at once; all stay fixed until the app restarts.
      */
     fun apply(
         builder: GeckoRuntimeSettings.Builder,
         configDir: File,
         screen: FrameSize,
         frameRate: Int,
+        severalVideos: Boolean,
     ): GeckoRuntimeSettings.Builder {
-        val config = File(configDir, "geckoview-config.yaml").apply { writeText(configYaml(frameRate)) }
+        val config = File(configDir, "geckoview-config.yaml").apply { writeText(configYaml(frameRate, severalVideos)) }
         return builder
             .configFilePath(config.absolutePath)
             .displayDensityOverride(DENSITY)

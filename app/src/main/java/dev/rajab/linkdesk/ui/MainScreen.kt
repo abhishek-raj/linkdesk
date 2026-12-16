@@ -182,6 +182,12 @@ fun MainScreen(
                     onClose = viewModel::closeBrowser,
                 )
                 if (browserDownloads.isNotEmpty()) DownloadsList(browserDownloads)
+                SwitchRow(
+                    label = stringResource(R.string.several_videos_switch),
+                    hint = stringResource(R.string.several_videos_hint),
+                    checked = settings.severalVideos,
+                    onChange = viewModel::setSeveralVideos,
+                )
             }
             SectionCard(stringResource(R.string.terminal_title)) {
                 SessionStatus(session)
@@ -348,6 +354,17 @@ private fun TextSizeControl(textSizePx: Int, session: SessionState, onChange: (I
         )
     }
 }
+
+@Composable
+private fun SwitchRow(label: String, hint: String, checked: Boolean, onChange: (Boolean) -> Unit) =
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            Switch(checked = checked, onCheckedChange = onChange)
+        }
+        Text(hint, style = MaterialTheme.typography.bodySmall)
+    }
 
 @Composable
 private fun SaveBatterySection(saveBattery: Boolean, frameRateLimit: Int, onChange: (Boolean) -> Unit) {

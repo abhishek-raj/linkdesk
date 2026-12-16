@@ -23,6 +23,7 @@ class SettingsRepository(private val preferences: SharedPreferences) {
             putBoolean(KEY_FULL_REDRAW, settings.fullRedraw)
             putBoolean(KEY_SAVE_BATTERY, settings.saveBattery)
             putBoolean(KEY_NATURAL_SCROLL, settings.naturalScroll)
+            putBoolean(KEY_SEVERAL_VIDEOS, settings.severalVideos)
             putString(KEY_TERMINAL_FONT, settings.terminalFont.name)
             putString(KEY_TERMINAL_FONT_FILE_NAME, settings.terminalFontFileName)
         }
@@ -50,6 +51,7 @@ class SettingsRepository(private val preferences: SharedPreferences) {
             fullRedraw = preferences.getBoolean(KEY_FULL_REDRAW, defaults.fullRedraw),
             saveBattery = preferences.getBoolean(KEY_SAVE_BATTERY, defaults.saveBattery),
             naturalScroll = preferences.getBoolean(KEY_NATURAL_SCROLL, defaults.naturalScroll),
+            severalVideos = preferences.getBoolean(KEY_SEVERAL_VIDEOS, defaults.severalVideos),
             terminalFont = preferences.getString(KEY_TERMINAL_FONT, null)
                 ?.let { name -> TerminalFontChoice.entries.firstOrNull { it.name == name } }
                 ?: defaults.terminalFont,
@@ -68,6 +70,7 @@ class SettingsRepository(private val preferences: SharedPreferences) {
         const val KEY_FULL_REDRAW = "full_redraw"
         const val KEY_SAVE_BATTERY = "save_battery"
         const val KEY_NATURAL_SCROLL = "natural_scroll"
+        const val KEY_SEVERAL_VIDEOS = "several_videos"
         const val KEY_TERMINAL_FONT = "terminal_font"
         const val KEY_TERMINAL_FONT_FILE_NAME = "terminal_font_file_name"
     }

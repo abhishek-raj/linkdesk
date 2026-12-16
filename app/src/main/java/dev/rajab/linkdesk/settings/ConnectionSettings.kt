@@ -18,6 +18,8 @@ data class ConnectionSettings(
     val saveBattery: Boolean = false,
     /** On-screen touchpad: two-finger scrolling moves the content with the fingers, as on a phone. */
     val naturalScroll: Boolean = true,
+    /** Videos in several browser windows play at once, rather than one pausing the others. */
+    val severalVideos: Boolean = true,
     /** The terminals' font. */
     val terminalFont: TerminalFontChoice = TerminalFontChoice.BUNDLED,
     /** The name of the font file the user picked, shown on the phone; null if none. */
