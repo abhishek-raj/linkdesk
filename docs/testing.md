@@ -1,0 +1,74 @@
+# Manual test pass
+
+A full check on a phone with a DisplayLink dock and two monitors. Each step says what should
+happen; note the step number of anything that does not.
+
+## Before you start
+
+1. In Accessibility settings, turn **LinkDesk input capture** off and on again (needed after
+   installing an update).
+2. Open LinkDesk, connect the terminal, and switch on **Send external keyboard and mouse to
+   LinkDesk**.
+
+## Monitors
+
+3. Tap **Identify monitors**: each monitor shows its number and name for 3 seconds, then its
+   content comes back.
+4. Under **Shows**, put Terminal 1 on one monitor and Browser window 1 on the other: each shows
+   what was picked, at full size.
+5. Use **← / →** so the order matches the desk: the mouse crosses at the edge where the
+   monitors meet.
+6. Change one monitor's **Resolution** (e.g. 1280 × 720): only that monitor changes, and its
+   content fits.
+7. Switch one monitor **off**: it goes to standby, the mouse skips it, and its row says it is
+   off. Switch it on: it comes back with its content.
+
+## Keyboard and mouse
+
+8. Move the mouse across the edge: the cursor appears on the other monitor and leaves the first.
+9. Click on a monitor: typing goes there, and the phone's preview shows it.
+10. **Ctrl+Alt+Shift+← / →**: the keyboard and preview move between monitors.
+11. **Ctrl+Alt+Shift+PgUp / PgDn**: what the focused monitor shows moves to the other one; the
+    monitor it left shows its number.
+12. **Ctrl+Alt+T**: a new terminal opens on the focused monitor. Type `exit` in it: it closes,
+    and that monitor shows terminal 1 or its number.
+13. Drag (select text, or a scrollbar) towards the other monitor: the cursor stays at the edge
+    until the button is let go.
+14. In the browser, **Ctrl+N** opens a window on the same monitor; **Ctrl+Alt+← / →** switch
+    between windows not on the other monitor.
+
+## Remembering
+
+15. Unplug one monitor's cable: the other keeps its content. Plug it back: it shows what it
+    showed before.
+16. Unplug the dock from the phone: the phone's preview takes over. Plug it back: both monitors
+    get their order and content back.
+17. Swap the two cables between the dock's outputs: each monitor keeps its own resolution and
+    on/off.
+18. **Quit**, then open LinkDesk again: the monitors show what they showed before.
+
+## Terminal
+
+19. Open Neovim: file and Git icons show.
+20. Scroll back with the mouse wheel and run `clear` (or open `less` or `vim`): no crash.
+21. Optional: **Font › Choose a font file…** with the Termux font copied to Downloads
+    (`cp ~/.termux/font.ttf ~/storage/downloads/`): the terminal switches to it.
+
+## Browser
+
+22. Right-click a page, a link, an image and selected text: each gives a normal-width menu.
+23. Copy with a site's copy button (e.g. a GitHub code block), then **Ctrl+V** into a field: the
+    text is pasted.
+24. Paste into a code editor (github.dev) or Google Docs: the text appears.
+25. **Ctrl+wheel** to zoom, go to another page and back: the zoom is kept.
+26. Download a file: it is listed on the phone and opens from there. Upload a file on a site:
+    the phone's file picker opens.
+27. Optional: "Sign in with Google" on a site: the popup closes by itself when done.
+
+## Needs more hardware
+
+- Two adapters at once (e.g. the dock and a single adapter): all monitors come on; unplugging
+  one adapter leaves the other's monitors working.
+- An Android 10 or 11 phone: browser windows stay open when a monitor's resolution changes.
+- The no-accessibility build: installs without Play Protect blocking it; keyboard, mouse and
+  touchpad work from the touchpad screen.

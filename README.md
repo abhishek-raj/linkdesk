@@ -399,6 +399,8 @@ Planned, before the first public release:
 The integration script starts its own `sshd` on `127.0.0.1:18022` with a temporary host
 key and `authorized_keys`, so your `~/.ssh` is never touched.
 
+What needs a phone, a dock and monitors is in the manual test pass, [docs/testing.md](docs/testing.md).
+
 ## Troubleshooting
 
 The line under the preview counts frames rendered, shown and dropped. **Copy diagnostics**
