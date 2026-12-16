@@ -33,6 +33,8 @@ internal class TabStrip(
         addView(row, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
     }
     private val windowLabel = TextView(context).apply {
+        // Centred like the tab titles and +, as it is as tall as the strip.
+        gravity = Gravity.CENTER_VERTICAL
         setTextColor(BrowserStyle.SECONDARY_TEXT_COLOR)
         setTextSize(TypedValue.COMPLEX_UNIT_PX, BrowserStyle.SMALL_TEXT_PX)
         setPadding(BrowserStyle.BAR_PADDING_PX * 2, 0, BrowserStyle.BAR_PADDING_PX * 2, 0)
