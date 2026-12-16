@@ -71,10 +71,20 @@
       return;
     }
     const target = document.activeElement || document.body;
-    const data = new DataTransfer();
-    data.setData("text/plain", text);
-    // Rich editors handle paste events themselves; plain fields get the text inserted.
-    const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true, composed: true });
+    // A frame inside this page has the focus (hasFocus() is true for its parents too); its own
+    // script pastes there.
+    if (/^(IFRAME|FRAME|OBJECT|EMBED)$/.test(target.tagName)) {
+      return;
+    }
+    // Rich editors handle paste events themselves; plain fields get the text inserted. Gecko
+    // takes the pasted text as data and dataType, not as a DataTransfer.
+    const event = new ClipboardEvent("paste", {
+      dataType: "text/plain",
+      data: text,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    });
     if (!target.dispatchEvent(event)) {
       return;
     }

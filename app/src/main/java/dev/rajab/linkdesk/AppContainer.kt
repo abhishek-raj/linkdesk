@@ -8,24 +8,34 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.rajab.linkdesk.browser.BrowserController
+import dev.rajab.linkdesk.desk.Desk
+import dev.rajab.linkdesk.desk.DeskItem
+import dev.rajab.linkdesk.desk.SavedDeskItems
+import dev.rajab.linkdesk.display.DisplayMode
 import dev.rajab.linkdesk.diagnostics.CpuMeter
 import dev.rajab.linkdesk.diagnostics.EventLog
 import dev.rajab.linkdesk.display.CompositeFrameSink
 import dev.rajab.linkdesk.display.FrameRatePolicy
-import dev.rajab.linkdesk.display.ScreenshotSink
 import dev.rajab.linkdesk.display.ContentSource
-import dev.rajab.linkdesk.display.SourceSwitch
+import dev.rajab.linkdesk.display.ScreenshotSink
 import dev.rajab.linkdesk.display.SurfacePreviewSink
+import dev.rajab.linkdesk.displaylink.DisplayIds
 import dev.rajab.linkdesk.displaylink.DisplayLinkOutput
+import dev.rajab.linkdesk.displaylink.MonitorInfo
 import dev.rajab.linkdesk.input.InputCaptureController
 import dev.rajab.linkdesk.input.InputRouter
 import dev.rajab.linkdesk.session.SessionManager
 import dev.rajab.linkdesk.session.SessionState
+import dev.rajab.linkdesk.session.TerminalEntry
+import dev.rajab.linkdesk.session.Terminals
+import dev.rajab.linkdesk.settings.MonitorSettings
+import dev.rajab.linkdesk.settings.MonitorSettingsStore
 import dev.rajab.linkdesk.settings.SettingsRepository
 import dev.rajab.linkdesk.ssh.ClientKeyStore
 import dev.rajab.linkdesk.ssh.KnownHosts
 import dev.rajab.linkdesk.ssh.PreferencesHostKeyStorage
 import dev.rajab.linkdesk.ssh.SshConnector
+import dev.rajab.linkdesk.terminal.TerminalFonts
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,9 +45,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Application-wide objects, created once and shared by the UI and the input service. */
@@ -57,30 +71,53 @@ class AppContainer(context: Context) {
 
     val displayLink = DisplayLinkOutput(context)
 
+    /** Each monitor's resolution, and each setup's order and content. */
+    val monitorSettings = MonitorSettingsStore(context.getSharedPreferences("monitors", Context.MODE_PRIVATE))
+
     private val screenshotSink = ScreenshotSink(context)
 
-    val frameSinks = CompositeFrameSink(
-        listOf("preview" to previewSink, "displaylink" to displayLink, "screenshot" to screenshotSink),
-    )
+    /** The focused screen's frames, for the phone: its preview and screenshots. */
+    private val phoneSinks = CompositeFrameSink(listOf("preview" to previewSink, "screenshot" to screenshotSink))
 
-    /** What the monitor and preview show: the terminal or the browser. */
-    val sourceSwitch = SourceSwitch(frameSinks)
+    val terminalFonts = TerminalFonts(context)
 
-    val sessionManager = SessionManager(
+    private val _terminalFontFellBack = MutableStateFlow(false)
+
+    /** Whether the chosen font file could not be read, so terminals use the bundled font. */
+    val terminalFontFellBack: StateFlow<Boolean> = _terminalFontFellBack.asStateFlow()
+
+    // The first font is loaded at once (a few milliseconds), so no terminal starts in another.
+    val terminals = Terminals(
         SshConnector(clientKeyStore, knownHosts),
-        sourceSwitch.sinkFor(ContentSource.TERMINAL),
+        terminalFonts.load(settingsRepository.settings.value.terminalFont).also { _terminalFontFellBack.value = it.fellBack }.typeface,
+        appScope,
     )
 
-    val browser = BrowserController(context, sourceSwitch.sinkFor(ContentSource.BROWSER))
+    /** Terminal 1's session, which the phone connects and disconnects. */
+    val sessionManager: SessionManager = terminals.main.session
 
-    val inputRouter = InputRouter(sourceSwitch.active, sessionManager, browser)
+    val browser = BrowserController(context)
 
+    /** What each monitor (or the phone's preview) shows, and which one has the keyboard. */
+    val desk = Desk(displayLink, phoneSinks, terminals, browser, ::openTerminal)
+
+    val inputRouter = InputRouter(desk)
+
+    /**
+     * Keyboard and mouse can be captured while there is something to control: on the only screen,
+     * or, with several monitors, on any of them, since the desk's shortcuts move the keyboard there.
+     */
     val inputCapture = InputCaptureController(
-        combine(sourceSwitch.active, sessionManager.state, browser.selectedTab) { source, session, page ->
-            when (source) {
-                ContentSource.TERMINAL -> session is SessionState.Connected
-                ContentSource.BROWSER -> page != null
+        combine(desk.state, terminals.states) { state, sessions ->
+            val usable = { item: DeskItem? ->
+                when (item) {
+                    // A terminal still connecting counts: capture must not end while it connects.
+                    is DeskItem.Terminal -> sessions[item.number].let { it is SessionState.Connected || it is SessionState.Connecting }
+                    is DeskItem.BrowserWindow -> true
+                    null -> false
+                }
             }
+            if (state.screens.size > 1) state.screens.any { usable(it.item) } else usable(state.focusedScreen?.item)
         }.stateIn(appScope, SharingStarted.Eagerly, false),
         appScope,
     )
@@ -104,50 +141,43 @@ class AppContainer(context: Context) {
     private var quit = false
 
     init {
-        previewSink.onFrameWanted = ::redrawActiveSource
-        displayLink.onFrameWanted = ::redrawActiveSource
+        previewSink.onFrameWanted = desk::redrawFocused
+        displayLink.onFrameWanted = desk::redraw
+        appScope.launch { displayLink.monitors.collect(::onMonitorsChanged) }
+        desk.onMonitorsShowing = ::saveMonitorsShowing
         appScope.launch {
-            displayLink.activeSize.collect { size ->
-                sessionManager.setDisplaySize(size)
-                // A newly powered-on monitor needs a frame even if the content is idle.
-                redrawActiveSource()
-            }
+            monitorSettings.settings.map { it.modes }.distinctUntilChanged().collect(displayLink::setRequestedModes)
         }
         appScope.launch {
+            monitorSettings.settings.map { it.off }.distinctUntilChanged().collect(displayLink::setOffMonitors)
+        }
+        appScope.launch {
+            settingsRepository.settings.map { it.outputSize }.distinctUntilChanged().collect(desk::setPhoneSize)
+        }
+        appScope.launch { previewSink.visible.collect(desk::setPreviewVisible) }
+        appScope.launch { browser.windowsState.collect { desk.onBrowserWindowsChanged(it.windows) } }
+        appScope.launch { terminals.list.collect(desk::onTerminalsChanged) }
+        appScope.launch { terminals.states.collect(desk::onTerminalStates) }
+        appScope.launch {
+            settingsRepository.settings.map { it.terminalFont }.distinctUntilChanged().drop(1).collect { reloadTerminalFont() }
+        }
+        appScope.launch {
+            // Pages are told the first monitor's size, or the phone's while there is none.
             combine(displayLink.activeSize, settingsRepository.settings) { display, settings ->
                 display ?: settings.outputSize
-            }.distinctUntilChanged().collect(browser::setSize)
-        }
-        appScope.launch {
-            // The newly selected source may be idle; send its current picture.
-            sourceSwitch.active.collect {
-                inputRouter.releasePointer()
-                redrawActiveSource()
-            }
-        }
-        appScope.launch {
-            settingsRepository.settings
-                .map { it.monitorMode }
-                .distinctUntilChanged()
-                .collect(displayLink::setRequestedMode)
+            }.distinctUntilChanged().collect(browser::setDefaultSize)
         }
         appScope.launch {
             settingsRepository.settings
                 .map { it.fullRedraw }
                 .distinctUntilChanged()
-                .collect(sessionManager::setFullRedraw)
+                .collect(terminals::setFullRedraw)
         }
         appScope.launch {
             // Starting a terminal session or a page is a moment to look for a monitor again.
             combine(sessionManager.state, browser.selectedTab) { session, page ->
                 session is SessionState.Connected || page != null
             }.distinctUntilChanged().collect { showingContent -> if (showingContent) displayLink.recheck() }
-        }
-        appScope.launch {
-            // The browser works only while someone can see it: on the monitor or in the preview.
-            combine(sourceSwitch.active, displayLink.activeSize, previewSink.visible) { source, monitor, preview ->
-                source == ContentSource.BROWSER && (monitor != null || preview)
-            }.distinctUntilChanged().collect(browser::setVisible)
         }
         appScope.launch {
             combine(frameRateLimit, settingsRepository.settings) { limit, settings ->
@@ -179,9 +209,9 @@ class AppContainer(context: Context) {
     fun quit() {
         quit = true
         inputCapture.setCaptureRequested(false)
+        desk.showOnFocused(ContentSource.TERMINAL)
         browser.close()
-        sourceSwitch.select(ContentSource.TERMINAL)
-        sessionManager.disconnect()
+        terminals.closeAll()
         displayLink.setEnabled(false)
     }
 
@@ -192,10 +222,102 @@ class AppContainer(context: Context) {
         displayLink.setEnabled(true)
     }
 
-    /** Saves what the monitor currently shows; see [ScreenshotSink]. */
+    // The monitors of the setup in use, by key.
+    private var setupMonitors: List<String> = emptyList()
+
+    private fun onMonitorsChanged(monitors: List<MonitorInfo>) {
+        migrateMonitorMode(monitors)
+        val keys = monitors.map { it.identity.key }
+        val setup = monitorSettings.settings.value.setup(keys)
+        setupMonitors = keys
+        // The setup's order, else port order; applying it reports the monitors again.
+        val portOrder = monitors.sortedWith(compareBy(DisplayIds.ORDER) { it.id }).map { it.identity.key }
+        val order = MonitorSettings.arrange(portOrder, setup.order)
+        if (order != keys) displayLink.setOrder(order)
+        desk.setMonitors(monitors, saved = monitors.mapNotNull { m -> setup.items[m.identity.key]?.let { m.id to it } }.toMap())
+    }
+
+    // Earlier versions kept one resolution for "the monitor"; it goes to the first monitor that
+    // supports it.
+    private fun migrateMonitorMode(monitors: List<MonitorInfo>) {
+        val legacy = settingsRepository.legacyMonitorMode ?: return
+        val monitor = monitors.firstOrNull { legacy in it.modes.all } ?: return
+        monitorSettings.update { it.copy(modes = it.modes + (monitor.identity.key to legacy)) }
+        settingsRepository.clearLegacyMonitorMode()
+    }
+
+    // What each monitor shows is saved for the setup in use.
+    private fun saveMonitorsShowing(showing: Map<String, DeskItem?>) {
+        // Quitting closes everything; that is not what the monitors should show next time.
+        if (quit) return
+        val monitors = displayLink.monitors.value
+        if (monitors.map { it.identity.key }.toSet() != setupMonitors.toSet()) return
+        val windowIds = browser.windowsState.value.windows.map { it.id }
+        val items = monitors.mapNotNull { monitor ->
+            SavedDeskItems.encode(showing[monitor.id], windowIds)?.let { monitor.identity.key to it }
+        }.toMap()
+        monitorSettings.update { settings ->
+            settings.withSetup(setupMonitors) { it.copy(items = it.items + items) }
+        }
+    }
+
+    /** Moves the monitor [id] one place left ([offset] -1) or right (+1), for this setup. */
+    fun moveMonitor(id: String, offset: Int) {
+        val monitors = displayLink.monitors.value
+        val key = monitors.firstOrNull { it.id == id }?.identity?.key ?: return
+        val order = MonitorSettings.move(monitors.map { it.identity.key }, key, offset)
+        monitorSettings.update { settings -> settings.withSetup(order) { it.copy(order = order) } }
+        displayLink.setOrder(order)
+    }
+
+    /** Switches the monitor with key [key] on or off, wherever it is plugged in. */
+    fun setMonitorOn(key: String, on: Boolean) {
+        monitorSettings.update { settings -> settings.copy(off = if (on) settings.off - key else settings.off + key) }
+    }
+
+    /** Uses [mode] (null: automatic) on the monitor [id] from now on, wherever it is plugged in. */
+    fun setMonitorMode(id: String, mode: DisplayMode?) {
+        val key = displayLink.monitors.value.firstOrNull { it.id == id }?.identity?.key ?: return
+        monitorSettings.update { settings ->
+            settings.copy(modes = if (mode == null) settings.modes - key else settings.modes + (key to mode))
+        }
+    }
+
+    // Loads happen one at a time, in order, so the last choice wins.
+    private val fontLoads = Mutex()
+
+    /** Loads the chosen terminal font again, e.g. after a new font file was picked, and applies it. */
+    fun reloadTerminalFont() {
+        appScope.launch {
+            fontLoads.withLock {
+                val choice = settingsRepository.settings.value.terminalFont
+                val loaded = withContext(Dispatchers.IO) { terminalFonts.load(choice) }
+                _terminalFontFellBack.value = loaded.fellBack
+                terminals.setTypeface(loaded.typeface)
+            }
+        }
+    }
+
+    /**
+     * For Ctrl+Alt+T: connects terminal 1 if it is not connected or connecting, and otherwise
+     * opens another terminal, with the saved connection settings.
+     */
+    private fun openTerminal(): TerminalEntry {
+        val settings = settingsRepository.settings.value
+        val main = terminals.main
+        return when (main.session.state.value) {
+            is SessionState.Connecting, is SessionState.Connected -> terminals.open(settings)
+            else -> main.also { it.session.connect(settings) }
+        }
+    }
+
+    /** How long the outputs take per frame: the phone's, and each screen's. */
+    fun outputTimingSummary(): String = "${phoneSinks.timingSummary()} | ${desk.timingSummary()}"
+
+    /** Saves what the focused screen currently shows; see [ScreenshotSink]. */
     fun captureScreen(onSaved: (String?) -> Unit) {
         screenshotSink.captureNext(onSaved)
-        redrawActiveSource()
+        desk.redrawFocused()
     }
 
     fun cancelScreenCapture(onSaved: (String?) -> Unit): Boolean = screenshotSink.cancel(onSaved)
@@ -227,14 +349,6 @@ class AppContainer(context: Context) {
     /** This app's processes (GeckoView adds its own) and how important Android considers each. */
     fun processSummary(): String = activityManager.runningAppProcesses.orEmpty()
         .joinToString { "${it.processName}(pid=${it.pid} importance=${it.importance})" }
-
-    private fun redrawActiveSource() {
-        when (sourceSwitch.active.value) {
-            ContentSource.TERMINAL -> sessionManager.requestRedraw()
-            // GeckoView must be called on the main thread; this may run on a surface or output thread.
-            ContentSource.BROWSER -> appScope.launch { browser.requestRedraw() }
-        }
-    }
 
     private companion object {
         const val THERMAL_FORECAST_SECONDS = 10

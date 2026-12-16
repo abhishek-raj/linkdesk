@@ -110,14 +110,15 @@ explains Android's "restricted settings" step for apps not installed from Google
 7. Plug in the DisplayLink adapter with a monitor attached, and allow LinkDesk to use it
    (from Android's prompt or **Allow USB access**). The terminal switches to the monitor's
    resolution; modes above 2560×1440 are stepped down to keep rendering smooth. Pick any
-   mode the monitor supports under **Resolution**; the choice is remembered. Turn off
+   mode the monitor supports under **Resolution**; the choice stays with that monitor (it is
+   recognised by its EDID), whichever port it is plugged into. Turn off
    **Send to the monitor** to stop output, terminal or browser, without unplugging the
    adapter.
-8. To browse instead, choose **Browser** under **On the monitor** (or tap **Open browser**).
+8. To browse instead, choose **Browser** under **On the focused screen** (or tap **Open browser**).
    The monitor shows a browser window, toolbar and page, that the captured keyboard and mouse
    control; it starts on a home page that shows where the controls are. Type addresses or
    search words in its address bar; the phone's **Open an address or search** field does the
-   same from the phone. **Terminal** and **Browser** switch what the monitor shows. Desktop
+   same from the phone. **Terminal** and **Browser** switch what the focused monitor shows. Desktop
    shortcuts work: Ctrl+L, Alt+←/→ (or the mouse's back and forward buttons), Alt+Home, F5,
    Ctrl+F and F3 to find in the page, and F11 to hide the toolbar. Pages can go fullscreen
    (videos, for example); Esc leaves fullscreen. Dropdowns and page dialogs open on the
@@ -152,6 +153,32 @@ explains Android's "restricted settings" step for apps not installed from Google
     also takes a connected mouse (Android's pointer capture) and keyboard, without the
     accessibility service: this is how the mouse works before Android 14. **Release mouse**
     or Ctrl+Alt+Esc gives the mouse back to the phone.
+11. **Several monitors.** Every connected DisplayLink adapter and every output of a dock is
+    used: a dual-output dock and a single adapter make three monitors. Each monitor shows one
+    thing: a terminal, a browser window, or nothing (then it shows its number). On the phone,
+    each monitor has a row: tap **Monitor N** to give it the keyboard and the phone's preview,
+    pick what it shows (a terminal, **New terminal**, a browser window, or nothing), its
+    resolution, and its place with **←** and **→**; **Identify** shows every monitor's number
+    and name on it for a few seconds.
+    - Monitors sit side by side, left to right: the pointer moves on to the next monitor at the
+      left and right edges (not while a button is held), and clicking a monitor gives it the
+      keyboard.
+    - **Ctrl+Alt+Shift+←/→** moves the keyboard to the previous or next monitor;
+      **Ctrl+Alt+Shift+PgUp/PgDn** moves what the focused monitor shows there, leaving the
+      monitor it left empty; **Ctrl+Alt+T** opens a terminal on the focused monitor (terminal 1
+      if it is not connected, else a new one with its own SSH connection, which closes when its
+      shell exits).
+    - In the browser, **Ctrl+N** opens a window on the same monitor, and **Ctrl+Alt+←/→**
+      cycles through the windows no other monitor shows.
+    - Order and content are remembered per setup, the set of monitors connected together. The
+      same set gets them back; with a monitor unplugged, the others keep the order and content
+      they had with it, and when it comes back it shows what it showed, if that is still
+      open and on no other monitor. A set never seen before starts with the monitors in port
+      order. Terminals other than the first do not survive restarting the app.
+12. **Font.** Terminals use JetBrains Mono Nerd Font, which has the icons Neovim plugins use.
+    Under **Font**, pick Android's own monospace font, or **Choose a font file…** for any
+    .ttf or .otf file (to reuse Termux's: `cp ~/.termux/font.ttf ~/storage/downloads/` in
+    Termux, then choose it).
 
 ## How it works
 
@@ -170,11 +197,12 @@ external keyboard/mouse ─▶ InputCaptureService ─▶ SessionManager ─▶ 
 | `ssh` | sshj connection, the app's Ed25519 client key, trust-on-first-use host keys |
 | `terminal` | `RemoteTerminal` (emulator, rendering, I/O threads), key encoding, mouse reporting |
 | `input` | Accessibility capture service, on-screen touchpad and keyboard, pointer tracking, key routing, capture state |
-| `session` | The single session's lifecycle, outliving the activity |
-| `display` | Frame sinks, terminal/browser source switch |
+| `session` | The terminals' SSH sessions and their lifecycles, outliving the activity |
+| `display` | Frame sinks (preview, screenshot, switchable outputs), monitor number cards |
+| `desk` | What each monitor shows, keyboard focus, the pointer across monitors, saved layouts |
 | `screen` | A private virtual display at the monitor's size, its frame copy and pointer, and input injection into its window |
 | `browser` | GeckoView runtime and page, the browser window shown on the virtual display, desktop profile |
-| `displaylink` | USB permission and adapter lifecycle, monitor detection and mode choice, frame output |
+| `displaylink` | USB permission and adapters, every monitor (detection, EDID identity, modes, on/off), frame output |
 | `app/src/main/cpp` | JNI bridge to DisplayLink Direct, libusb build, USB workarounds for non-rooted Android |
 | `ui` | Compose settings screen and preview |
 
@@ -228,8 +256,8 @@ Design notes:
   makes pages see a mouse with hover, no touchscreen, the monitor's screen size and one CSS
   pixel per monitor pixel, so sites use their desktop layouts.
 - **Tabs and windows:** each tab is a GeckoSession; each window has its own virtual display,
-  pointer and tab strip, so a window can later get its own monitor. Only the selected tab of
-  the window on the monitor is active; the other windows' displays are paused. Restored tabs
+  pointer and tab strip, so each monitor can show its own window. Only the selected tab of each
+  window shown on a monitor is active; windows on no monitor have their displays paused. Restored tabs
   open their page only when first shown, and a tab whose page process crashed or was killed
   by Android reopens from its last saved state.
 - **Security:** see [Security](#security).
@@ -399,13 +427,13 @@ the old version's service attached after an update.
 - A mouse's back and forward buttons navigate the browser, but Android also sends them as
   Back/Forward to the phone's foreground app: they come from a mouse rather than a keyboard,
   and Android only lets accessibility services intercept keyboard keys.
-- Every DisplayLink adapter and monitor is turned on, but LinkDesk shows only on the first
-  monitor; the others show their number. DisplayLink builds are arm64 only.
+- Monitors are arranged in a single row; there is no vertical arrangement or mirroring.
+  DisplayLink builds are arm64 only.
 - Frames are rendered and compressed on the CPU.
 - Google Play would require an accessibility-use declaration; the app is meant for
   sideloading for now.
-- The browser has no extensions, site permissions or date pickers yet, and windows are shown
-  one at a time. Page zoom scales the page with CSS, so a few sites lay out differently than
+- The browser has no extensions, site permissions or date pickers yet, and each monitor shows
+  one window at a time. Page zoom scales the page with CSS, so a few sites lay out differently than
   in Firefox. Android only lets the app read the phone's clipboard while LinkDesk is in front,
   so text copied in another app reaches the browser once LinkDesk has been opened again. The
   monitor size reported to pages applies after restarting the app.
@@ -417,7 +445,11 @@ LinkDesk is licensed under the [Apache License 2.0](LICENSE).
 It uses Termux's `terminal-emulator` and `terminal-view` (Apache-2.0, unlike the rest of
 Termux), [sshj](https://github.com/hierynomus/sshj) (Apache-2.0),
 [Bouncy Castle](https://www.bouncycastle.org/) (MIT) and Mozilla
-[GeckoView](https://mozilla.github.io/geckoview/) (MPL-2.0, used unmodified).
+[GeckoView](https://mozilla.github.io/geckoview/) (MPL-2.0, used unmodified). The terminal
+font is [JetBrains Mono](https://www.jetbrains.com/lp/mono/) with
+[Nerd Fonts](https://www.nerdfonts.com/) icons (JetBrainsMono Nerd Font Mono 3.5.1, SIL OFL 1.1,
+bundled unmodified in `app/src/main/assets/fonts` with its licence), so Neovim's file and Git
+icons show.
 `app/src/main/cpp/android_usb_shims.cpp` is adapted from the DisplayLink Direct Android
 sample (MIT, Synaptics Incorporated). The optional DisplayLink Direct SDK (proprietary) and
 libusb (LGPL-2.1) are downloaded separately and keep their own licenses.

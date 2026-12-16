@@ -41,8 +41,8 @@ sealed interface PointerAction {
  * cursor stops at the phone's screen edges.
  */
 class PointerTracker(
-    private val width: Int,
-    private val height: Int,
+    val width: Int,
+    val height: Int,
     private val sensitivity: Float = 1f,
 ) {
     init {
@@ -84,6 +84,16 @@ class PointerTracker(
             actions += PointerAction.Scrolled(steps)
         }
         return actions
+    }
+
+    /** Puts the cursor at ([x], [y]), kept inside the frame; null if it is there already. */
+    fun moveTo(x: Float, y: Float): PointerAction.Moved? {
+        val newX = x.coerceIn(0f, width - 1f)
+        val newY = y.coerceIn(0f, height - 1f)
+        if (newX == this.x && newY == this.y) return null
+        this.x = newX
+        this.y = newY
+        return PointerAction.Moved(newX, newY)
     }
 
     /** Releases every held button, e.g. when capture stops mid-drag. */

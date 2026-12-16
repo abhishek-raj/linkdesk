@@ -48,12 +48,13 @@ class SshConnector(
         try {
             client.addHostKeyVerifier(verifier)
             client.connectTimeout = CONNECT_TIMEOUT_MS
+            // Before connecting: sshj starts its keep-alive thread on connect, only if set by then.
+            client.connection.keepAlive.keepAliveInterval = KEEP_ALIVE_INTERVAL_SECONDS
             try {
                 client.connect(target.host, target.port)
             } catch (e: IOException) {
                 throw verifier.mismatch?.let(::HostKeyMismatchException) ?: e
             }
-            client.connection.keepAlive.keepAliveInterval = KEEP_ALIVE_INTERVAL_SECONDS
             client.authPublickey(target.username, KeyPairWrapper(clientKeys.keyPair()))
 
             val session = client.startSession()

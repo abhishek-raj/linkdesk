@@ -42,6 +42,8 @@ sealed interface SessionState {
  */
 class SessionManager(
     private val connector: SshConnector,
+    /** The terminal font to start with; see [setTypeface]. */
+    initialTypeface: Typeface,
     private val sink: FrameSink,
 ) {
     private val lock = Any()
@@ -60,6 +62,7 @@ class SessionManager(
     private var displaySize: FrameSize? = null
     private var configuredSize = ConnectionSettings().outputSize
     private var textSizePx = ConnectionSettings().textSizePx
+    private var typeface = initialTypeface
     private var fullRedraw = false
 
     fun connect(settings: ConnectionSettings) {
@@ -98,7 +101,16 @@ class SessionManager(
             this.textSizePx = textSizePx
             terminal
         }
-        session?.setTextSize(textSizePx)
+        session?.setFont(textSizePx, typeface)
+    }
+
+    /** Changes the font, live if connected. */
+    fun setTypeface(typeface: Typeface) {
+        val (session, size) = synchronized(lock) {
+            this.typeface = typeface
+            terminal to textSizePx
+        }
+        session?.setFont(size, typeface)
     }
 
     fun disconnect() {
@@ -110,11 +122,21 @@ class SessionManager(
         ended?.close()
     }
 
+    /** Disconnects for good: the connecting thread ends once any attempt under way is done. */
+    fun shutdown() {
+        disconnect()
+        connectExecutor.shutdown()
+    }
+
     fun sendKey(key: KeyInput) = currentTerminal()?.sendKey(key)
 
     fun sendMouse(sample: MouseSample) = currentTerminal()?.sendMouse(sample)
 
     fun releasePointer() = currentTerminal()?.releasePointer()
+
+    fun warpPointer(x: Float, y: Float) = currentTerminal()?.warpPointer(x, y)
+
+    fun hidePointer() = currentTerminal()?.hidePointer()
 
     fun requestRedraw() = currentTerminal()?.requestRedraw()
 
@@ -126,7 +148,8 @@ class SessionManager(
 
     private fun open(settings: ConnectionSettings, size: FrameSize, attempt: Int) {
         try {
-            val renderer = TerminalRenderer(settings.textSizePx, Typeface.MONOSPACE)
+            val startFont = synchronized(lock) { typeface }
+            val renderer = TerminalRenderer(settings.textSizePx, startFont)
             val layout = TerminalLayout(size.width, size.height, renderer.fontWidth, renderer.fontLineSpacing)
             val channel = connector.open(
                 settings.target,
@@ -134,22 +157,20 @@ class SessionManager(
             )
             val session = RemoteTerminal(channel, renderer, layout, sink, TerminalListener(attempt))
             val accepted = synchronized(lock) {
-                if (attempt != generation) return@synchronized null
+                if (attempt != generation) return@synchronized false
                 terminal = session
                 _state.value = SessionState.Connected(settings.target, channel.hostKeyFingerprint)
-                Triple(outputSizeLocked(), textSizePx, fullRedraw)
+                session.start()
+                // A display may have connected, or the font changed, while the session was opening.
+                // Posted under the lock (posting does not block), so a later change is posted after.
+                val size = outputSizeLocked()
+                session.resize(size.width, size.height)
+                if (textSizePx != settings.textSizePx || typeface != startFont) session.setFont(textSizePx, typeface)
+                if (fullRedraw) session.setFullRedraw(true)
+                true
             }
             // Disconnected while connecting: drop the new session without holding the lock.
-            if (accepted == null) {
-                session.close()
-                return
-            }
-            session.start()
-            // A display may have connected, or the text size changed, while the session was opening.
-            val (size, textSize, redrawAll) = accepted
-            session.resize(size.width, size.height)
-            if (textSize != settings.textSizePx) session.setTextSize(textSize)
-            if (redrawAll) session.setFullRedraw(true)
+            if (!accepted) session.close()
         } catch (e: Exception) {
             synchronized(lock) {
                 if (attempt == generation) _state.value = SessionState.Failed(describe(e, settings.target))

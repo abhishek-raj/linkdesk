@@ -134,6 +134,13 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
         if (cursorRepaintPending.compareAndSet(false, true)) frameHandler.post(::repaintCursor)
     }
 
+    /** Hides the pointer until it moves again. */
+    fun hideCursor() {
+        if (!pointerVisible) return
+        pointerVisible = false
+        if (cursorRepaintPending.compareAndSet(false, true)) frameHandler.post(::repaintCursor)
+    }
+
     /** Delivers the current frame whole, e.g. when this screen becomes what the monitor shows. */
     fun requestRedraw() {
         frameHandler.post {

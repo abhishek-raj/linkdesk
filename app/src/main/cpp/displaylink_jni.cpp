@@ -11,6 +11,7 @@
 // reads from the shadow, a frame is not waited for when it is submitted, but just before the
 // next one changes the shadow, so the adapter transmits while the app prepares the next frame.
 
+#include <algorithm>
 #include <android/bitmap.h>
 #include <atomic>
 #include <android/log.h>
@@ -245,13 +246,12 @@ void onHotplug(dlsdk_hotplug_event_data* data, void*)
   const std::string deviceId = orEmpty(data->device_id);
   // Removing a device invalidates its displays without a removal event for each.
   if (data->event == DLSDK_HOTPLUG_EVENT_DEVICE_REMOVED || data->event == DLSDK_HOTPLUG_EVENT_DISPLAY_REMOVED) {
-    {
-      std::lock_guard<std::mutex> lock(g_removalsMutex);
-      if (data->event == DLSDK_HOTPLUG_EVENT_DEVICE_REMOVED) {
-        ++g_deviceRemovals[deviceId];
-      } else {
-        ++g_displayRemovals[displayId];
-      }
+    // Together, so a look-up that sees the new count also sees the total move on.
+    std::lock_guard<std::mutex> lock(g_removalsMutex);
+    if (data->event == DLSDK_HOTPLUG_EVENT_DEVICE_REMOVED) {
+      ++g_deviceRemovals[deviceId];
+    } else {
+      ++g_displayRemovals[displayId];
     }
     g_allRemovals.fetch_add(1);
   }
@@ -443,15 +443,44 @@ Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeOpenDisplay(JNIEnv* 
   return slot;
 }
 
+// The display's EDID (its make, model, serial number and modes), or null if it is gone.
+JNIEXPORT jbyteArray JNICALL
+Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeDisplayEdid(JNIEnv* env, jobject, jint slot)
+{
+  std::shared_ptr<Monitor> monitor = monitorFor(slot);
+  if (monitor == nullptr) return nullptr;
+  std::vector<uint8_t> edid;
+  {
+    std::lock_guard<std::mutex> lock(monitor->mutex);
+    if (goneLocked(*monitor)) return nullptr;
+    uint32_t length = 0;
+    if (dlsdk_display_edid(monitor->display, nullptr, &length) != DLSDK_SUCCESS || length == 0) return nullptr;
+    edid.resize(length);
+    if (dlsdk_display_edid(monitor->display, edid.data(), &length) != DLSDK_SUCCESS) return nullptr;
+    edid.resize(std::min<size_t>(length, edid.size()));
+  }
+  jbyteArray array = env->NewByteArray(static_cast<jsize>(edid.size()));
+  if (array != nullptr) {
+    env->SetByteArrayRegion(array, 0, static_cast<jsize>(edid.size()), reinterpret_cast<const jbyte*>(edid.data()));
+  }
+  return array;
+}
+
 // Powers the display off and forgets it; its slot is not valid afterwards.
 JNIEXPORT void JNICALL
 Java_dev_rajab_linkdesk_displaylink_DisplayLinkNative_nativeCloseDisplay(JNIEnv*, jobject, jint slot)
 {
-  std::lock_guard<std::mutex> lock(g_mutex);
-  auto found = g_monitors.find(slot);
-  if (found == g_monitors.end()) return;
-  std::shared_ptr<Monitor> monitor = found->second;
-  g_monitors.erase(found);
+  std::shared_ptr<Monitor> monitor;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    auto found = g_monitors.find(slot);
+    if (found == g_monitors.end()) return;
+    monitor = found->second;
+    g_monitors.erase(found);
+  }
+  // Without g_mutex: powering off may wait for a frame, and the other monitors' frames must not.
+  // Threads still holding the monitor see it gone. Detaching, which closes monitors under
+  // g_mutex, runs on the same thread as this, so it never overlaps.
   std::lock_guard<std::mutex> monitorLock(monitor->mutex);
   closeLocked(*monitor);
 }

@@ -209,6 +209,21 @@ class BrowserWindow(
         observeTab()
     }
 
+    // Set once the virtual display is gone; only then may the window be cancelled.
+    private var displayRemoved = false
+
+    override fun onDisplayRemoved() {
+        displayRemoved = true
+        super.onDisplayRemoved()
+    }
+
+    // Before Android 12, Presentation cancels itself whenever its display's size changes, which
+    // LinkDesk does whenever a window moves to a monitor of another size. The window follows the
+    // new size instead; LinkDesk closes it with dismiss().
+    override fun cancel() {
+        if (displayRemoved) super.cancel()
+    }
+
     override fun onStop() {
         scope?.cancel()
         scope = null

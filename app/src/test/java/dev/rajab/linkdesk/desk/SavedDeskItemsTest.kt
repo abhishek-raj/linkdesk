@@ -1,0 +1,30 @@
+package dev.rajab.linkdesk.desk
+
+import dev.rajab.linkdesk.desk.SavedDeskItems.Restore
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class SavedDeskItemsTest {
+    @Test
+    fun browserWindowsAreSavedByTheirPlaceAmongTheWindows() {
+        assertEquals("browser:1", SavedDeskItems.encode(DeskItem.BrowserWindow(7), listOf(3, 7)))
+        assertNull(SavedDeskItems.encode(DeskItem.BrowserWindow(9), listOf(3, 7)))
+        assertEquals(Restore.BrowserWindow(1), SavedDeskItems.decode("browser:1", listOf(1)))
+    }
+
+    @Test
+    fun terminalsComeBackOnlyIfTheyStillExist() {
+        assertEquals("terminal:2", SavedDeskItems.encode(DeskItem.Terminal(2), emptyList()))
+        assertEquals(Restore.Item(DeskItem.Terminal(2)), SavedDeskItems.decode("terminal:2", listOf(1, 2)))
+        assertNull(SavedDeskItems.decode("terminal:2", listOf(1)))
+    }
+
+    @Test
+    fun nothingAndUnknownText() {
+        assertEquals("none", SavedDeskItems.encode(null, emptyList()))
+        assertEquals(Restore.Nothing, SavedDeskItems.decode("none", listOf(1)))
+        assertNull(SavedDeskItems.decode("video:1", listOf(1)))
+        assertNull(SavedDeskItems.decode("terminal", listOf(1)))
+    }
+}

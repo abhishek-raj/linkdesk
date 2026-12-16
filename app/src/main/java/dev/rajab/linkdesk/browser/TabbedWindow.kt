@@ -3,6 +3,7 @@ package dev.rajab.linkdesk.browser
 import android.content.Context
 import dev.rajab.linkdesk.display.FrameSink
 import dev.rajab.linkdesk.display.FrameSize
+import dev.rajab.linkdesk.display.SwitchableSink
 import dev.rajab.linkdesk.screen.VirtualScreen
 import dev.rajab.linkdesk.screen.WindowInput
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,20 +30,21 @@ data class WindowTabs(val tabs: List<BrowserSession>, val selected: Int) {
 class TabbedWindow(
     private val context: Context,
     private val runtime: GeckoRuntime,
-    sink: FrameSink,
+    /** Stable while LinkDesk runs; names the window to the desk. */
+    val id: Int,
     size: FrameSize,
     maxFps: Int,
     private val controller: Controller,
     restored: SavedWindow? = null,
 ) : BrowserSession.Host, Closeable {
     interface Controller {
-        /** Opens a new window on the monitor, with [url] or the home page. */
-        fun newWindow(url: String?)
+        /** Opens a new window where [from] is shown, with [url] or the home page. */
+        fun newWindow(from: TabbedWindow, url: String?)
 
         fun closeWindow(window: TabbedWindow)
 
-        /** Shows the window [offset] places away on the monitor, wrapping around. */
-        fun switchWindow(offset: Int)
+        /** Shows the window [offset] places away from [from] where [from] is shown, wrapping around. */
+        fun switchWindow(from: TabbedWindow, offset: Int)
 
         /** A tab's address, title or state changed, or tabs were added, closed or switched. */
         fun onChanged()
@@ -72,8 +74,11 @@ class TabbedWindow(
     // Recently closed tabs and where they were, newest last, for Ctrl+Shift+T.
     private val closedTabs = ArrayDeque<Pair<Int, SavedTab>>()
 
+    // Where this window's frames go: the screen it is on, or nowhere while it is hidden.
+    private val output = SwitchableSink()
+
     // Paused until shown, so a new window never draws over the one on the monitor.
-    val screen = VirtualScreen(context, sink, size).apply {
+    val screen = VirtualScreen(context, output, size).apply {
         this.maxFps = maxFps
         setPaused(true)
     }
@@ -94,6 +99,11 @@ class TabbedWindow(
 
     fun setLabel(text: String?) {
         _label.value = text
+    }
+
+    /** Sends this window's frames to [sink], or nowhere if null. */
+    fun setOutput(sink: FrameSink?) {
+        output.target = sink
     }
 
     fun setShown(isShown: Boolean) {
@@ -162,7 +172,7 @@ class TabbedWindow(
 
     fun selectNumber(number: Int) = changeSelection { tabList.selectNumber(number) }
 
-    fun newWindow(url: String? = null) = controller.newWindow(url)
+    fun newWindow(url: String? = null) = controller.newWindow(this, url)
 
     /** Where the pointer is on this window's screen, for placing the right-click menu. */
     fun pointer(): Pair<Float, Float> = input.pointerX to input.pointerY
@@ -177,7 +187,7 @@ class TabbedWindow(
 
     fun closeWindow() = controller.closeWindow(this)
 
-    fun switchWindow(offset: Int) = controller.switchWindow(offset)
+    fun switchWindow(offset: Int) = controller.switchWindow(this, offset)
 
     /** A dialog is about to show for [session]'s page: switch to its tab, as desktop browsers do. */
     fun showDialogFor(session: GeckoSession) {
@@ -232,6 +242,10 @@ class TabbedWindow(
     override fun setZoom(site: String, zoom: Float) = controller.setZoom(site, zoom)
 
     override fun onCopied(text: String) = controller.clipboard.onCopiedInPage(text)
+
+    override fun onCloseRequest(tab: BrowserSession) {
+        if (tabList.indexOf(tab) >= 0) closeTab(tab)
+    }
 
     /** The built-in extension was installed: every tab takes its requests. */
     fun attach(extension: WebExtension) = tabList.tabs.forEach { it.attach(extension) }

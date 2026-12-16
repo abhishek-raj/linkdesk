@@ -4,14 +4,11 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.view.KeyEvent
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
-import dev.rajab.linkdesk.display.FrameSink
 import dev.rajab.linkdesk.display.FrameRatePolicy
 import dev.rajab.linkdesk.display.FrameSize
-import dev.rajab.linkdesk.input.MouseSample
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,20 +25,31 @@ import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.WebExtension
 
-/** The browser's windows in order, and which one is on the monitor (-1 while closed). */
+/** The browser's windows in order, and which one is on the focused screen (-1 if none). */
 data class BrowserWindows(val windows: List<TabbedWindow>, val active: Int) {
     val activeWindow: TabbedWindow? get() = windows.getOrNull(active)
 }
 
 /**
  * Owns the browser: the GeckoView runtime and its windows, each with its own tabs and virtual
- * screen. One window is on the monitor; the others are paused until switched to. Windows and
- * tabs are saved as they change and restored when the browser starts again. Everything starts on
- * first use; the runtime is large and there can be only one per process.
+ * screen. Which screen shows which window is up to the [placement]; windows on no screen are
+ * paused. Windows and tabs are saved as they change and restored when the browser starts again.
+ * Everything starts on first use; the runtime is large and there can be only one per process.
  *
  * Threading: main thread only, as GeckoView requires.
  */
-class BrowserController(private val context: Context, private val sink: FrameSink) : TabbedWindow.Controller {
+class BrowserController(private val context: Context) : TabbedWindow.Controller {
+    /** Decides where windows are shown. */
+    interface Placement {
+        /** Shows [window] on the screen [near] is on, or on the focused screen if [near] is null. */
+        fun showWindow(window: TabbedWindow, near: TabbedWindow?)
+
+        /** The screen [window] is on, or null while it is hidden. */
+        fun screenOf(window: TabbedWindow): String?
+    }
+
+    var placement: Placement? = null
+
     private var runtime: GeckoRuntime? = null
 
     override var extension: WebExtension? = null
@@ -60,11 +68,18 @@ class BrowserController(private val context: Context, private val sink: FrameSin
         downloads.saveUrl(engine, url, referrer)
     }
     private val windows = mutableListOf<TabbedWindow>()
+    private var nextWindowId = 1
+
+    // The window on the focused screen, or -1.
     private var active = -1
+
+    // The window that was focused when the browser was last saved, until it is first shown.
+    private var restoredActive: TabbedWindow? = null
+
     private val _windows = MutableStateFlow(BrowserWindows(emptyList(), -1))
     val windowsState: StateFlow<BrowserWindows> = _windows.asStateFlow()
 
-    /** The selected tab of the window on the monitor, or null while the browser is closed. */
+    /** The selected tab of the window on the focused screen, or null if there is none. */
     @OptIn(ExperimentalCoroutinesApi::class)
     val selectedTab: StateFlow<BrowserSession?> = _windows
         .flatMapLatest { state -> state.activeWindow?.tabs?.map { it.selectedTab } ?: flowOf(null) }
@@ -76,10 +91,11 @@ class BrowserController(private val context: Context, private val sink: FrameSin
     private val handler = Handler(Looper.getMainLooper())
     private val saveTask = Runnable(::save)
 
+    // The size new windows start at, and that pages are told the screen has.
     private var size = FrameSize(1920, 1080)
 
-    // Whether anyone can see the browser: on the monitor, or in the phone's preview.
-    private var visible = true
+    // Whether anyone can see a window: on a monitor, or in the phone's preview.
+    private var visible = false
 
     // The frame-rate limit now (lowered when the phone is hot) and the one the user chose.
     private var maxFps = FrameRatePolicy.NORMAL_FPS
@@ -90,20 +106,28 @@ class BrowserController(private val context: Context, private val sink: FrameSin
         if (windows.isNotEmpty()) return
         val saved = store.load()
         if (saved == null) {
-            addWindow(restored = null)
-            active = 0
-            windows[0].newTab()
+            addWindow(restored = null).newTab()
         } else {
             saved.windows.forEach(::addWindow)
-            active = saved.activeWindow
+            restoredActive = windows.getOrNull(saved.activeWindow)
         }
-        applyWindows()
+        publish()
     }
 
-    /** Opens [text] (a URL, host or search terms) in the shown tab, starting the browser if needed. */
-    fun open(text: String) {
+    /**
+     * A window to show on a screen that asks for the browser: the one last focused if it is
+     * hidden, else another hidden one, else a new one. Starts the browser if needed.
+     */
+    fun windowToShow(): TabbedWindow {
         start()
-        windows[active].open(text)
+        val hidden = windows.filter { placement?.screenOf(it) == null }
+        return restoredActive?.takeIf { it in hidden }
+            ?: hidden.firstOrNull()
+            ?: addWindow(restored = null).also {
+                publish()
+                it.newTab()
+                scheduleSave()
+            }
     }
 
     /** Closes every window, saving them to come back next time. */
@@ -115,13 +139,14 @@ class BrowserController(private val context: Context, private val sink: FrameSin
         windows.forEach(TabbedWindow::close)
         windows.clear()
         active = -1
-        applyWindows()
+        restoredActive = null
+        publish()
     }
 
-    override fun newWindow(url: String?) {
+    override fun newWindow(from: TabbedWindow, url: String?) {
         val window = addWindow(restored = null)
-        active = windows.lastIndex
-        applyWindows()
+        publish()
+        placement?.showWindow(window, near = from)
         window.newTab(url)
         scheduleSave()
     }
@@ -137,35 +162,44 @@ class BrowserController(private val context: Context, private val sink: FrameSin
         }
         window.close()
         windows.removeAt(index)
-        if (index < active || active > windows.lastIndex) active--
-        applyWindows()
+        if (index < active) active-- else if (index == active) active = -1
+        publish()
         scheduleSave()
     }
 
-    override fun switchWindow(offset: Int) {
-        if (windows.size < 2) return
-        selectWindow(Math.floorMod(active + offset, windows.size))
+    /** Cycles through the windows that are hidden or on [from]'s screen. */
+    override fun switchWindow(from: TabbedWindow, offset: Int) {
+        val candidates = windows.filter { it === from || placement?.screenOf(it) == null }
+        if (candidates.size < 2) return
+        val index = candidates.indexOf(from)
+        placement?.showWindow(candidates[Math.floorMod(index + offset, candidates.size)], near = from)
     }
 
+    /** Shows window [index] on the focused screen. */
     fun selectWindow(index: Int) {
-        if (index !in windows.indices || index == active) return
-        windows[active].input.release()
+        windows.getOrNull(index)?.let { placement?.showWindow(it, near = null) }
+    }
+
+    /** The window on the focused screen changed (null: it shows no window). */
+    fun setFocusedWindow(window: TabbedWindow?) {
+        val index = window?.let(windows::indexOf) ?: -1
+        if (index == active) return
         active = index
-        applyWindows()
+        if (window != null) restoredActive = null
+        publish()
         scheduleSave()
     }
 
     override fun onChanged() = scheduleSave()
 
     /**
-     * While nobody can see the browser, its page is made inactive (GeckoView stops drawing it and
-     * slows its timers), the virtual display stops producing frames, and Gecko may pause in the
-     * background.
+     * Whether anyone can see a window. While nobody can, Gecko may pause in the background; each
+     * window's own page activity follows whether it is shown.
      */
     fun setVisible(isVisible: Boolean) {
         if (isVisible == visible) return
         visible = isVisible
-        applyWindows()
+        stayInForeground.update()
     }
 
     /**
@@ -178,50 +212,29 @@ class BrowserController(private val context: Context, private val sink: FrameSin
         windows.forEach { it.screen.maxFps = effectiveFps }
     }
 
-    fun setSize(newSize: FrameSize) {
+    /** The size new windows start at, and that pages are told the screen has (when the engine starts). */
+    fun setDefaultSize(newSize: FrameSize) {
         size = newSize
-        windows.forEach { it.resize(newSize) }
     }
-
-    private val shownWindow: TabbedWindow? get() = windows.getOrNull(active)
-
-    fun sendKey(event: KeyEvent) = shownWindow?.input?.onKey(event)
-
-    fun goBack() = shownWindow?.selectedTab?.goBack()
-
-    fun goForward() = shownWindow?.selectedTab?.goForward()
-
-    fun sendMouse(sample: MouseSample) = shownWindow?.input?.onMouse(sample)
-
-    fun releasePointer() = windows.forEach { it.input.release() }
-
-    fun requestRedraw() = shownWindow?.screen?.requestRedraw()
 
     fun debugSummary(): String {
         if (windows.isEmpty()) return "browser: not open"
-        return "browser: windows=${windows.size} shown=$active\n" +
-            windows.withIndex().joinToString("\n") { (index, window) -> "  window $index: ${window.debugSummary()}" }
+        return "browser: windows=${windows.size} focused=$active\n" +
+            windows.withIndex().joinToString("\n") { (index, window) ->
+                "  window $index (on ${placement?.screenOf(window) ?: "no screen"}): ${window.debugSummary()}"
+            }
     }
 
     private fun addWindow(restored: SavedWindow?): TabbedWindow =
-        TabbedWindow(context, runtime(), sink, size, maxFps, this, restored).also { windows += it }
+        TabbedWindow(context, runtime(), nextWindowId++, size, maxFps, this, restored).also { windows += it }
 
-    private fun applyWindows() {
-        // Hide the others first, so only the shown window's screen ever delivers frames.
+    private fun publish() {
         windows.forEachIndexed { index, window ->
             window.setLabel(if (windows.size > 1) "${index + 1}/${windows.size}" else null)
-            if (index != active) window.setShown(false)
         }
-        shownWindow?.setShown(visible)
-        // A frame the previous window took just before pausing could still arrive after the
-        // shown window's first one; draw the shown window again shortly after, to be sure.
-        handler.removeCallbacks(redrawShown)
-        handler.postDelayed(redrawShown, REDRAW_AFTER_SWITCH_MS)
         _windows.value = BrowserWindows(windows.toList(), active)
         stayInForeground.update()
     }
-
-    private val redrawShown = Runnable { requestRedraw() }
 
     // At most one save a second: pages that keep changing their title must not postpone it forever.
     private fun scheduleSave() {
@@ -230,7 +243,8 @@ class BrowserController(private val context: Context, private val sink: FrameSin
 
     private fun save() {
         if (windows.isEmpty()) return
-        store.save(SavedBrowser(windows.map(TabbedWindow::toSaved), active))
+        val focused = if (active >= 0) active else restoredActive?.let(windows::indexOf) ?: 0
+        store.save(SavedBrowser(windows.map(TabbedWindow::toSaved), focused.coerceAtLeast(0)))
     }
 
     private fun runtime(): GeckoRuntime = runtime ?: GeckoRuntime.create(
@@ -328,6 +342,5 @@ class BrowserController(private val context: Context, private val sink: FrameSin
         const val EXTENSION_URI = "resource://android/assets/linkdesk/extension/"
         const val EXTENSION_ID = "browser@linkdesk.rajab.dev"
         const val SAVE_DELAY_MS = 1000L
-        const val REDRAW_AFTER_SWITCH_MS = 150L
     }
 }

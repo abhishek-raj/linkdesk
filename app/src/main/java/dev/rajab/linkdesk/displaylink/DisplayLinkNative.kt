@@ -47,6 +47,9 @@ internal object DisplayLinkNative {
     /** Looks a display up by id, without powering it on; returns its slot, or 0 if not found. */
     external fun nativeOpenDisplay(displayId: String): Int
 
+    /** The display's EDID: its make, model, serial number and modes; null if it is gone. */
+    external fun nativeDisplayEdid(slot: Int): ByteArray?
+
     /** Powers the display off and forgets the slot. */
     external fun nativeCloseDisplay(slot: Int)
 

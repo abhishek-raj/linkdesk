@@ -2,10 +2,13 @@ package dev.rajab.linkdesk.ui
 
 import android.content.Intent
 import android.hardware.usb.UsbManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.lifecycle.viewmodel.initializer
@@ -17,6 +20,11 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels {
         viewModelFactory { initializer { MainViewModel(container) } }
+    }
+
+    // Android's file picker for the terminal font; any file type, as file managers label fonts differently.
+    private val pickFont = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importTerminalFont(uri, displayName(uri))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,6 +45,7 @@ class MainActivity : ComponentActivity() {
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     },
                     onOpenTouchpad = { startActivity(Intent(this, TouchpadActivity::class.java)) },
+                    onChooseFontFile = { pickFont.launch(arrayOf("*/*")) },
                     onOpenPermissions = { startActivity(PermissionsActivity.intent(this)) },
                     onQuit = {
                         viewModel.quit()
@@ -57,6 +66,12 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         handleUsbIntent(intent)
     }
+
+    private fun displayName(uri: Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
 
     // Opening the app from Android's "use LinkDesk for this USB device" prompt grants permission.
     private fun handleUsbIntent(intent: Intent) {

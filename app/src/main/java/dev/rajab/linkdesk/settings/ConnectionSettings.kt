@@ -1,8 +1,8 @@
 package dev.rajab.linkdesk.settings
 
-import dev.rajab.linkdesk.display.DisplayMode
 import dev.rajab.linkdesk.display.FrameSize
 import dev.rajab.linkdesk.ssh.SshTarget
+import dev.rajab.linkdesk.terminal.TerminalFontChoice
 
 /** Where to connect and how large to render the terminal. */
 data class ConnectionSettings(
@@ -12,14 +12,16 @@ data class ConnectionSettings(
     val textSizePx: Int = 28,
     val outputWidthPx: Int = 1920,
     val outputHeightPx: Int = 1080,
-    /** The DisplayLink monitor's mode; null picks one automatically. */
-    val monitorMode: DisplayMode? = null,
     /** Troubleshooting: redraw and send the whole screen every frame. */
     val fullRedraw: Boolean = false,
     /** Limit the browser to 30 frames a second instead of 60, for less heat and battery use. */
     val saveBattery: Boolean = false,
     /** On-screen touchpad: two-finger scrolling moves the content with the fingers, as on a phone. */
     val naturalScroll: Boolean = true,
+    /** The terminals' font. */
+    val terminalFont: TerminalFontChoice = TerminalFontChoice.BUNDLED,
+    /** The name of the font file the user picked, shown on the phone; null if none. */
+    val terminalFontFileName: String? = null,
 ) {
     val target: SshTarget get() = SshTarget(host, port, username)
 

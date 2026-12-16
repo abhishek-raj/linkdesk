@@ -56,6 +56,7 @@ jobs:
           cp third_party/displaylink-direct/LICENSE dist/LICENSE-DisplayLink-Direct.txt
           cp third_party/displaylink-direct/NOTICE dist/NOTICE-DisplayLink-Direct.txt
           cp third_party/libusb/COPYING dist/LICENSE-libusb.txt
+          cp app/src/main/assets/fonts/JetBrainsMonoNerdFont-OFL.txt dist/LICENSE-JetBrainsMono-Nerd-Font.txt
           geckoview="$(sed -n 's/^geckoview = "\(.*\)"$/\1/p' gradle/libs.versions.toml)"
           cat > dist/SOURCES.txt <<EOF
           LinkDesk (Apache-2.0): ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}

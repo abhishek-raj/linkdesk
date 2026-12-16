@@ -69,7 +69,7 @@ fun TouchpadScreen(
     touchpad: TouchpadGestures,
     keyboard: OnScreenKeyboard,
     inputAvailable: StateFlow<Boolean>,
-    source: StateFlow<ContentSource>,
+    source: StateFlow<ContentSource?>,
     mouseConnected: Boolean,
     mouseCaptured: Boolean,
     onCaptureMouse: () -> Unit,

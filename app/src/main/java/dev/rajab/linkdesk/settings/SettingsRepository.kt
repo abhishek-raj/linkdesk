@@ -3,6 +3,7 @@ package dev.rajab.linkdesk.settings
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import dev.rajab.linkdesk.display.DisplayMode
+import dev.rajab.linkdesk.terminal.TerminalFontChoice
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,13 +20,22 @@ class SettingsRepository(private val preferences: SharedPreferences) {
             putInt(KEY_TEXT_SIZE, settings.textSizePx)
             putInt(KEY_OUTPUT_WIDTH, settings.outputWidthPx)
             putInt(KEY_OUTPUT_HEIGHT, settings.outputHeightPx)
-            val monitorMode = settings.monitorMode
-            if (monitorMode == null) remove(KEY_MONITOR_MODE) else putString(KEY_MONITOR_MODE, monitorMode.serialize())
             putBoolean(KEY_FULL_REDRAW, settings.fullRedraw)
             putBoolean(KEY_SAVE_BATTERY, settings.saveBattery)
             putBoolean(KEY_NATURAL_SCROLL, settings.naturalScroll)
+            putString(KEY_TERMINAL_FONT, settings.terminalFont.name)
+            putString(KEY_TERMINAL_FONT_FILE_NAME, settings.terminalFontFileName)
         }
         _settings.value = settings
+    }
+
+    /** The resolution earlier versions kept for "the monitor", until moved to a monitor's own. */
+    var legacyMonitorMode: DisplayMode? = preferences.getString(KEY_MONITOR_MODE, null)?.let(DisplayMode::parse)
+        private set
+
+    fun clearLegacyMonitorMode() {
+        legacyMonitorMode = null
+        preferences.edit { remove(KEY_MONITOR_MODE) }
     }
 
     private fun load(): ConnectionSettings {
@@ -37,10 +47,13 @@ class SettingsRepository(private val preferences: SharedPreferences) {
             textSizePx = preferences.getInt(KEY_TEXT_SIZE, defaults.textSizePx),
             outputWidthPx = preferences.getInt(KEY_OUTPUT_WIDTH, defaults.outputWidthPx),
             outputHeightPx = preferences.getInt(KEY_OUTPUT_HEIGHT, defaults.outputHeightPx),
-            monitorMode = preferences.getString(KEY_MONITOR_MODE, null)?.let(DisplayMode::parse),
             fullRedraw = preferences.getBoolean(KEY_FULL_REDRAW, defaults.fullRedraw),
             saveBattery = preferences.getBoolean(KEY_SAVE_BATTERY, defaults.saveBattery),
             naturalScroll = preferences.getBoolean(KEY_NATURAL_SCROLL, defaults.naturalScroll),
+            terminalFont = preferences.getString(KEY_TERMINAL_FONT, null)
+                ?.let { name -> TerminalFontChoice.entries.firstOrNull { it.name == name } }
+                ?: defaults.terminalFont,
+            terminalFontFileName = preferences.getString(KEY_TERMINAL_FONT_FILE_NAME, null),
         )
     }
 
@@ -55,5 +68,7 @@ class SettingsRepository(private val preferences: SharedPreferences) {
         const val KEY_FULL_REDRAW = "full_redraw"
         const val KEY_SAVE_BATTERY = "save_battery"
         const val KEY_NATURAL_SCROLL = "natural_scroll"
+        const val KEY_TERMINAL_FONT = "terminal_font"
+        const val KEY_TERMINAL_FONT_FILE_NAME = "terminal_font_file_name"
     }
 }

@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "name": "LinkDesk browser support",
   "description": "LinkDesk's browser support: opens links in new tabs on middle-click and Ctrl+click, zooms pages, and copies and pastes, as desktop browsers do.",
-  "version": "1.3",
+  "version": "1.4",
   "browser_specific_settings": {
     "gecko": {
       "id": "browser@linkdesk.rajab.dev"
@@ -37,7 +37,8 @@
         "clipboard.js"
       ],
       "run_at": "document_start",
-      "all_frames": true
+      "all_frames": true,
+      "match_about_blank": true
     }
   ],
   "permissions": [

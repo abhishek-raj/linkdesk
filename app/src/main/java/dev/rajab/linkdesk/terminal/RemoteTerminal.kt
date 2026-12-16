@@ -141,6 +141,24 @@ class RemoteTerminal(
         if (mouseBatcher.add(sample)) post(::processMouse)
     }
 
+    /** Puts the mouse cursor at ([x], [y]) and shows it, e.g. when it comes over from another screen. */
+    fun warpPointer(x: Float, y: Float) = post {
+        val moved = pointer.moveTo(x, y)
+        if (moved != null) {
+            handlePointerAction(moved)
+        } else if (!pointerVisible) {
+            pointerVisible = true
+            scheduleRender()
+        }
+    }
+
+    /** Hides the mouse cursor until it moves again. */
+    fun hidePointer() = post {
+        if (!pointerVisible) return@post
+        pointerVisible = false
+        scheduleRender()
+    }
+
     /** Releases held mouse buttons, e.g. when input capture stops mid-drag. */
     fun releasePointer() = post {
         pointer.releaseAll().forEach(::handlePointerAction)
@@ -160,9 +178,12 @@ class RemoteTerminal(
         applyLayout(TerminalLayout(widthPx, heightPx, layout.cellWidthPx, layout.cellHeightPx))
     }
 
-    /** Switches to a new font size in pixels; the grid gains or loses rows and columns to fit. */
-    fun setTextSize(textSizePx: Int) = post {
-        val newRenderer = TerminalRenderer(textSizePx, Typeface.MONOSPACE)
+    /**
+     * Switches to [typeface] at [textSizePx] pixels; the grid gains or loses rows and columns to
+     * fit.
+     */
+    fun setFont(textSizePx: Int, typeface: Typeface) = post {
+        val newRenderer = TerminalRenderer(textSizePx, typeface)
         renderer = newRenderer
         cursor = PointerCursor(newRenderer.fontLineSpacing)
         applyLayout(TerminalLayout(layout.widthPx, layout.heightPx, newRenderer.fontWidth, newRenderer.fontLineSpacing))
@@ -184,6 +205,9 @@ class RemoteTerminal(
                 val chunk = buffer.copyOf(count)
                 post {
                     emulator.append(chunk, chunk.size)
+                    // The scrollback may have shrunk (clear, reset, a full-screen program) while
+                    // scrolled back; rendering rows that no longer exist would throw.
+                    topRow = topRow.coerceIn(-emulator.screen.activeTranscriptRows, 0)
                     markTextChanged()
                 }
             }
@@ -268,7 +292,9 @@ class RemoteTerminal(
             textCanvas = Canvas(textFrame)
             frame = createFrame(newLayout)
             canvas = Canvas(frame)
-            pointer = PointerTracker(newLayout.widthPx, newLayout.heightPx)
+            // The pointer stays where it was, inside the new size.
+            val (x, y) = pointer.x to pointer.y
+            pointer = PointerTracker(newLayout.widthPx, newLayout.heightPx).apply { moveTo(x, y) }
         }
         layout = newLayout
         emulator.resize(layout.columns, layout.rows, layout.cellWidthPx.roundToInt(), layout.cellHeightPx)

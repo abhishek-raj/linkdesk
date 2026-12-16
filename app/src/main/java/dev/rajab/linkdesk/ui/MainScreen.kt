@@ -61,6 +61,11 @@ import dev.rajab.linkdesk.browser.BrowserHome
 import dev.rajab.linkdesk.browser.BrowserSession
 import dev.rajab.linkdesk.browser.BrowserWindows
 import dev.rajab.linkdesk.browser.Download
+import dev.rajab.linkdesk.desk.DeskItem
+import dev.rajab.linkdesk.displaylink.MonitorInfo
+import dev.rajab.linkdesk.displaylink.OffMonitor
+import dev.rajab.linkdesk.terminal.TerminalFontChoice
+import dev.rajab.linkdesk.desk.DeskState
 import dev.rajab.linkdesk.display.ContentSource
 import dev.rajab.linkdesk.display.FrameRatePolicy
 import dev.rajab.linkdesk.display.DisplayMode
@@ -79,6 +84,7 @@ fun MainScreen(
     previewSink: SurfacePreviewSink,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenTouchpad: () -> Unit,
+    onChooseFontFile: () -> Unit,
     onOpenPermissions: () -> Unit,
     onQuit: () -> Unit,
 ) {
@@ -94,6 +100,13 @@ fun MainScreen(
     val anotherAdapterNeedsPermission by viewModel.adapterNeedsPermission.collectAsStateWithLifecycle()
     val inputAvailable by viewModel.inputAvailable.collectAsStateWithLifecycle()
     val contentSource by viewModel.contentSource.collectAsStateWithLifecycle()
+    val deskState by viewModel.deskState.collectAsStateWithLifecycle()
+    val terminals by viewModel.terminals.collectAsStateWithLifecycle()
+    val monitors by viewModel.monitors.collectAsStateWithLifecycle()
+    val offMonitors by viewModel.offMonitors.collectAsStateWithLifecycle()
+    val monitorModes by viewModel.monitorModes.collectAsStateWithLifecycle()
+    val terminalFontFellBack by viewModel.terminalFontFellBack.collectAsStateWithLifecycle()
+    val fontImportFailed by viewModel.fontImportFailed.collectAsStateWithLifecycle()
     val browserSession by viewModel.browserSession.collectAsStateWithLifecycle()
     val browserWindows by viewModel.browserWindows.collectAsStateWithLifecycle()
     val browserDownloads by viewModel.browserDownloads.collectAsStateWithLifecycle()
@@ -117,14 +130,30 @@ fun MainScreen(
                 TextButton(onClick = onQuit) { Text(stringResource(R.string.action_quit)) }
             }
             SectionCard(stringResource(R.string.monitor_title)) {
+                if (monitors.isNotEmpty() || offMonitors.isNotEmpty()) {
+                    ScreensSection(
+                        state = deskState,
+                        monitors = monitors,
+                        offMonitors = offMonitors,
+                        onMonitorOn = viewModel::setMonitorOn,
+                        modes = monitorModes,
+                        terminals = terminals.map { it.number },
+                        windows = browserWindows,
+                        onFocus = viewModel::focusScreen,
+                        onShow = viewModel::showOnScreen,
+                        onShowBrowser = viewModel::showBrowserOn,
+                        onNewTerminal = viewModel::newTerminalOn,
+                        onMove = viewModel::moveMonitor,
+                        onModeChange = viewModel::setMonitorMode,
+                        onIdentify = viewModel::identifyMonitors,
+                    )
+                }
                 SourceSection(contentSource, onSelect = viewModel::selectSource)
                 DisplayLinkSection(
                     state = displayLink,
                     enabled = displayLinkEnabled,
                     anotherAdapterNeedsPermission = anotherAdapterNeedsPermission,
-                    requestedMode = settings.monitorMode,
                     onEnabledChange = viewModel::setDisplayLinkEnabled,
-                    onModeChange = viewModel::setMonitorMode,
                     onRequestPermission = viewModel::requestDisplayLinkPermission,
                     onRescan = viewModel::rescanDisplayLink,
                 )
@@ -133,7 +162,7 @@ fun MainScreen(
                     frameRateLimit = frameRateLimit,
                     onChange = viewModel::setSaveBattery,
                 )
-                val frameSize = displaySize ?: settings.outputSize
+                val frameSize = deskState.focusedScreen?.size ?: displaySize ?: settings.outputSize
                 FramePreview(previewSink, frameSize.width, frameSize.height)
             }
             SectionCard(stringResource(R.string.browser_title)) {
@@ -158,6 +187,15 @@ fun MainScreen(
                     textSizePx = settings.textSizePx,
                     session = session,
                     onChange = viewModel::changeTextSize,
+                )
+                TerminalFontControl(
+                    choice = settings.terminalFont,
+                    fileName = settings.terminalFontFileName,
+                    hasFile = viewModel.hasTerminalFontFile,
+                    fellBack = terminalFontFellBack,
+                    importFailed = fontImportFailed,
+                    onChoose = viewModel::setTerminalFont,
+                    onChooseFile = onChooseFontFile,
                 )
                 ConnectionForm(
                     saved = settings,
@@ -217,6 +255,74 @@ private fun SessionStatus(session: SessionState) {
 }
 
 @Composable
+private fun TerminalFontControl(
+    choice: TerminalFontChoice,
+    fileName: String?,
+    hasFile: Boolean,
+    fellBack: Boolean,
+    importFailed: Boolean,
+    onChoose: (TerminalFontChoice) -> Unit,
+    onChooseFile: () -> Unit,
+) = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    var expanded by remember { mutableStateOf(false) }
+    val fileLabel = fileName?.let { stringResource(R.string.terminal_font_file, it) }
+        ?: stringResource(R.string.terminal_font_file_unnamed)
+    val label = when (choice) {
+        TerminalFontChoice.BUNDLED -> stringResource(R.string.terminal_font_bundled)
+        TerminalFontChoice.FILE -> fileLabel
+        TerminalFontChoice.SYSTEM -> stringResource(R.string.terminal_font_system)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.terminal_font_label), modifier = Modifier.weight(1f))
+        Box {
+            OutlinedButton(onClick = { expanded = true }) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.terminal_font_bundled)) },
+                    onClick = {
+                        expanded = false
+                        onChoose(TerminalFontChoice.BUNDLED)
+                    },
+                )
+                if (hasFile) {
+                    DropdownMenuItem(
+                        text = { Text(fileLabel) },
+                        onClick = {
+                            expanded = false
+                            onChoose(TerminalFontChoice.FILE)
+                        },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.terminal_font_system)) },
+                    onClick = {
+                        expanded = false
+                        onChoose(TerminalFontChoice.SYSTEM)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.terminal_font_choose)) },
+                    onClick = {
+                        expanded = false
+                        onChooseFile()
+                    },
+                )
+            }
+        }
+    }
+    val error = when {
+        importFailed -> stringResource(R.string.terminal_font_not_a_font)
+        fellBack && choice == TerminalFontChoice.FILE -> stringResource(R.string.terminal_font_fell_back)
+        else -> null
+    }
+    if (error != null) {
+        Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    } else {
+        Text(stringResource(R.string.terminal_font_hint), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
 private fun TextSizeControl(textSizePx: Int, session: SessionState, onChange: (Int) -> Unit) = Column {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.text_size_label), modifier = Modifier.weight(1f))
@@ -272,8 +378,155 @@ private fun SectionCard(title: String?, content: @Composable () -> Unit) {
     }
 }
 
+/** Each monitor: what it shows, its resolution and place, and which one has the keyboard. */
 @Composable
-private fun SourceSection(source: ContentSource, onSelect: (ContentSource) -> Unit) {
+private fun ScreensSection(
+    state: DeskState,
+    monitors: List<MonitorInfo>,
+    offMonitors: List<OffMonitor>,
+    onMonitorOn: (key: String, on: Boolean) -> Unit,
+    modes: Map<String, DisplayMode>,
+    terminals: List<Int>,
+    windows: BrowserWindows,
+    onFocus: (String) -> Unit,
+    onShow: (String, DeskItem?) -> Unit,
+    onShowBrowser: (String) -> Unit,
+    onNewTerminal: (String) -> Unit,
+    onMove: (String, Int) -> Unit,
+    onModeChange: (String, DisplayMode?) -> Unit,
+    onIdentify: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(if (monitors.size > 1) R.string.screens_hint else R.string.screens_hint_one),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f),
+            )
+            if (monitors.isNotEmpty()) {
+                OutlinedButton(onClick = onIdentify) { Text(stringResource(R.string.action_identify_monitors)) }
+            }
+        }
+        monitors.forEachIndexed { index, monitor ->
+            val screen = state.screens.firstOrNull { it.id == monitor.id }
+            key(monitor.id) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        FilterChip(
+                            selected = monitor.id == state.focused,
+                            onClick = { onFocus(monitor.id) },
+                            label = { Text(stringResource(R.string.screen_monitor, monitor.number)) },
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            monitor.identity.name,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (monitors.size > 1) {
+                            TextButton(onClick = { onMove(monitor.id, -1) }, enabled = index > 0) { Text("←") }
+                            TextButton(onClick = { onMove(monitor.id, 1) }, enabled = index < monitors.lastIndex) { Text("→") }
+                        }
+                        Switch(checked = true, onCheckedChange = { onMonitorOn(monitor.identity.key, it) })
+                    }
+                    ScreenItemPicker(
+                        item = screen?.item,
+                        terminals = terminals,
+                        windows = windows,
+                        onPick = { onShow(monitor.id, it) },
+                        onBrowser = { onShowBrowser(monitor.id) },
+                        onNewTerminal = { onNewTerminal(monitor.id) },
+                    )
+                    MonitorModePicker(monitor.modes.all, modes[monitor.identity.key], monitor.mode) { onModeChange(monitor.id, it) }
+                }
+            }
+        }
+        offMonitors.forEach { monitor ->
+            key(monitor.id) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.screen_monitor_off, monitor.identity.name.ifEmpty { stringResource(R.string.screen_monitor_unnamed) }),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(checked = false, onCheckedChange = { onMonitorOn(monitor.identity.key, it) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScreenItemPicker(
+    item: DeskItem?,
+    terminals: List<Int>,
+    windows: BrowserWindows,
+    onPick: (DeskItem?) -> Unit,
+    onBrowser: () -> Unit,
+    onNewTerminal: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val windowNumber = { id: Int -> windows.windows.indexOfFirst { it.id == id } + 1 }
+    Box {
+        OutlinedButton(onClick = { expanded = true }) {
+            Text(
+                when (item) {
+                    is DeskItem.Terminal -> stringResource(R.string.screen_terminal, item.number)
+                    is DeskItem.BrowserWindow -> stringResource(R.string.screen_browser_window, windowNumber(item.id))
+                    null -> stringResource(R.string.screen_nothing)
+                },
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            terminals.forEach { number ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.screen_terminal, number)) },
+                    onClick = {
+                        expanded = false
+                        onPick(DeskItem.Terminal(number))
+                    },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.screen_new_terminal)) },
+                onClick = {
+                    expanded = false
+                    onNewTerminal()
+                },
+            )
+            if (windows.windows.isEmpty()) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.source_browser)) },
+                    onClick = {
+                        expanded = false
+                        onBrowser()
+                    },
+                )
+            }
+            windows.windows.forEach { window ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.screen_browser_window, windowNumber(window.id))) },
+                    onClick = {
+                        expanded = false
+                        onPick(DeskItem.BrowserWindow(window.id))
+                    },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.screen_nothing)) },
+                onClick = {
+                    expanded = false
+                    onPick(null)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SourceSection(source: ContentSource?, onSelect: (ContentSource) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.source_title), style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -570,9 +823,7 @@ private fun DisplayLinkSection(
     state: DisplayLinkState,
     enabled: Boolean,
     anotherAdapterNeedsPermission: Boolean,
-    requestedMode: DisplayMode?,
     onEnabledChange: (Boolean) -> Unit,
-    onModeChange: (DisplayMode?) -> Unit,
     onRequestPermission: () -> Unit,
     onRescan: () -> Unit,
 ) {
@@ -614,9 +865,6 @@ private fun DisplayLinkSection(
                 stringResource(R.string.displaylink_more_monitors, state.monitorCount),
                 style = MaterialTheme.typography.bodySmall,
             )
-        }
-        if (state is DisplayLinkState.Active) {
-            MonitorModePicker(state.modes.all, requestedMode, state.mode, onModeChange)
         }
         if (anotherAdapterNeedsPermission && state != DisplayLinkState.PermissionNeeded) {
             Text(stringResource(R.string.displaylink_another_adapter), style = MaterialTheme.typography.bodySmall)

@@ -74,6 +74,9 @@ class BrowserSession(
 
         /** Text was copied or cut in this tab's page. */
         fun onCopied(text: String)
+
+        /** A page in [tab] it opened itself asked to close it (window.close()). */
+        fun onCloseRequest(tab: BrowserSession)
     }
 
     private val _page = MutableStateFlow(PageState(url = restored?.url.orEmpty(), title = restored?.title.orEmpty()))
@@ -88,6 +91,7 @@ class BrowserSession(
 
     // GeckoView opens a new window's tab itself, once it has it; opening it here would fail.
     private var awaitingGecko = openedByGecko
+    private val openedByPage = openedByGecko
 
     // Gecko's latest saved state: history, scroll position and form data.
     private var sessionState: GeckoSession.SessionState? = null
@@ -101,6 +105,12 @@ class BrowserSession(
 
     init {
         session.contentDelegate = object : GeckoSession.ContentDelegate {
+            // Like desktop Firefox, a script may close only a window a script opened, e.g. a
+            // sign-in or payment popup that is done.
+            override fun onCloseRequest(session: GeckoSession) {
+                if (openedByPage) host.onCloseRequest(this@BrowserSession)
+            }
+
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 _page.update { it.copy(title = title.orEmpty()) }
                 host.onChanged(this@BrowserSession)

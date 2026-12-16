@@ -15,10 +15,12 @@ import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Log
 import dev.rajab.linkdesk.R
 import dev.rajab.linkdesk.display.DisplayMode
 import dev.rajab.linkdesk.display.FrameSink
+import java.util.concurrent.ConcurrentHashMap
 import dev.rajab.linkdesk.display.FrameSize
 import dev.rajab.linkdesk.display.MonitorCard
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,12 +50,24 @@ sealed interface DisplayLinkState {
     data class Failed(val message: String) : DisplayLinkState
 }
 
-/** A monitor that is on. [number] counts from 1, in [DisplayIds.ORDER]. */
-data class MonitorInfo(val id: String, val number: Int, val mode: DisplayMode)
+/** A monitor that is connected but switched off by the user. */
+data class OffMonitor(val id: String, val identity: MonitorIdentity)
 
 /**
- * Drives every connected DisplayLink adapter and all their monitors. LinkDesk's content goes to
- * the first monitor (in [DisplayIds.ORDER]); the others show their number for now.
+ * A monitor that is on: [id] names its port, [identity] the monitor itself. [number] counts from
+ * 1, in the monitors' order; [modes] are what it supports.
+ */
+data class MonitorInfo(
+    val id: String,
+    val identity: MonitorIdentity,
+    val number: Int,
+    val mode: DisplayMode,
+    val modes: DisplayModes,
+)
+
+/**
+ * Drives every connected DisplayLink adapter and all their monitors. Each monitor shows what is
+ * sent to [sinkFor] while [setContent] says it has content, and otherwise its number.
  *
  * Adapters come from [UsbManager] (no root needed) and are handed to DisplayLink Direct. Monitors
  * are found through the SDK's hotplug events, with a few checks after attaching in case an event
@@ -62,7 +76,7 @@ data class MonitorInfo(val id: String, val number: Int, val mode: DisplayMode)
  * dedicated thread; frames are shown on the caller's thread, serialised per monitor by the
  * native layer.
  */
-class DisplayLinkOutput(private val context: Context) : FrameSink {
+class DisplayLinkOutput(private val context: Context) {
     private val _state = MutableStateFlow<DisplayLinkState>(
         if (DisplayLinkNative.available) DisplayLinkState.NoAdapter else DisplayLinkState.NotInBuild,
     )
@@ -70,7 +84,7 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
 
     private val _activeSize = MutableStateFlow<FrameSize?>(null)
 
-    /** The first monitor's resolution while it is on; LinkDesk's content should be rendered at it. */
+    /** The first monitor's resolution while it is on. */
     val activeSize: StateFlow<FrameSize?> = _activeSize.asStateFlow()
 
     private val _monitors = MutableStateFlow<List<MonitorInfo>>(emptyList())
@@ -88,10 +102,10 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
     /** Whether LinkDesk should be sent to connected monitors. */
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
-    // The user's chosen mode for the first monitor; null picks one automatically. Read on the
+    // The user's chosen modes, by monitor id; others get one automatically. Read on the
     // displaylink thread.
     @Volatile
-    private var requestedMode: DisplayMode? = null
+    private var requestedModes: Map<String, DisplayMode> = emptyMap()
 
     private val usbManager = context.getSystemService(UsbManager::class.java)
     private val thread = HandlerThread("displaylink").apply { start() }
@@ -111,11 +125,36 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
     private val adapters = mutableMapOf<String, AttachedAdapter>()
     private val busyAdapters = mutableSetOf<String>()
     private var failure: String? = null
-    private val outputs = TreeMap<String, MonitorOutput>(DisplayIds.ORDER)
+    // The monitors that are on, left to right. Confined to the displaylink thread.
+    private var outputs = TreeMap<String, MonitorOutput>(DisplayIds.ORDER)
 
-    // The monitor LinkDesk's content goes to. Read on frame threads.
+    // What each monitor that is on says about itself, by display id. Displaylink thread.
+    private val identities = mutableMapOf<String, MonitorIdentity>()
+
+    // Monitors connected but switched off by the user, by display id. Displaylink thread.
+    private val offOutputs = sortedMapOf<String, MonitorIdentity>(DisplayIds.ORDER)
+
+    // The monitors the user switched off, by monitor key.
     @Volatile
-    private var primary: MonitorOutput? = null
+    private var offKeys: Set<String> = emptySet()
+
+    private val _offMonitors = MutableStateFlow<List<OffMonitor>>(emptyList())
+
+    /** Monitors that are connected but switched off. */
+    val offMonitors: StateFlow<List<OffMonitor>> = _offMonitors.asStateFlow()
+
+    // Show every monitor's number instead of its content until then (uptime ms). Displaylink thread.
+    private var identifyUntil = 0L
+    private val endIdentify = Runnable { publish() }
+
+    // The monitors that show content rather than their number, by id. Confined to the displaylink thread.
+    private val contentMonitors = mutableSetOf<String>()
+
+    // The monitors that are on, by id, for frame threads.
+    private val liveOutputs = ConcurrentHashMap<String, MonitorOutput>()
+
+    // The first monitor, which the user's mode applies to. Confined to the displaylink thread.
+    private var first: MonitorOutput? = null
 
     // The attached adapters' USB identities, for diagnostics.
     @Volatile
@@ -211,32 +250,88 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
             } else {
                 handler.removeCallbacks(pollForMonitor)
                 outputs.keys.toList().forEach(::closeMonitor)
+                offOutputs.clear()
                 publish()
             }
         }
     }
 
-    /** Uses [mode] (null: automatic) on the first monitor from now on, switching it if it is on. */
-    fun setRequestedMode(mode: DisplayMode?) {
-        if (!DisplayLinkNative.available || mode == requestedMode) return
-        requestedMode = mode
+    /** Uses [modes] (by monitor key; others automatic) from now on, switching monitors that are on. */
+    fun setRequestedModes(modes: Map<String, DisplayMode>) {
+        if (!DisplayLinkNative.available || modes == requestedModes) return
+        requestedModes = modes
         handler.post {
-            val output = primary ?: return@post
-            val current = output.mode ?: return@post
-            val chosen = output.modes.choose(mode)
-            if (chosen != current) switchMode(output, chosen)
+            for (output in outputs.values.toList()) {
+                val current = output.mode ?: continue
+                val chosen = output.modes.choose(modes[output.identity.key])
+                if (chosen != current && outputs[output.id] === output) switchMode(output, chosen)
+            }
         }
     }
 
     /**
-     * Invoked, on an output thread, when the first monitor needs LinkDesk's current frame again,
-     * e.g. after one could not be sent: sources only send changes.
+     * Arranges the monitors left to right by [order], a list of monitor keys; monitors not in it
+     * come after, in port order.
+     */
+    fun setOrder(order: List<String>) {
+        if (!DisplayLinkNative.available) return
+        handler.post {
+            val position = order.withIndex().associate { (index, key) -> key to index }
+            // Keys are known for monitors that are on, which are all the map ever holds.
+            val comparator = compareBy<String> { id -> identities[id]?.key?.let(position::get) ?: Int.MAX_VALUE }
+                .then(DisplayIds.ORDER)
+            outputs = TreeMap<String, MonitorOutput>(comparator).apply { putAll(outputs) }
+            publish()
+        }
+    }
+
+    /**
+     * Switches off the monitors whose keys are in [keys] (they get no frames, saving USB bandwidth
+     * and battery) and on the others.
+     */
+    fun setOffMonitors(keys: Set<String>) {
+        if (!DisplayLinkNative.available || keys == offKeys) return
+        offKeys = keys
+        handler.post {
+            outputs.values.filter { it.identity.key in keys }.toList().forEach { output ->
+                closeMonitor(output.id)
+                offOutputs[output.id] = output.identity
+            }
+            // Those switched back on are turned on again as if just plugged in.
+            val back = offOutputs.filterValues { it.key !in keys }.keys
+            offOutputs.keys.removeAll(back)
+            if (back.isNotEmpty()) findMonitors() else publish()
+        }
+    }
+
+    /** Shows every monitor's number for a few seconds, to tell them apart. */
+    fun identify() {
+        if (!DisplayLinkNative.available) return
+        handler.post {
+            identifyUntil = SystemClock.uptimeMillis() + IDENTIFY_MS
+            handler.removeCallbacks(endIdentify)
+            handler.postDelayed(endIdentify, IDENTIFY_MS)
+            publish()
+        }
+    }
+
+    /**
+     * Invoked, on the displaylink thread, with a monitor's id when it needs its content's current
+     * frame again, e.g. after one could not be sent: sources only send changes.
      */
     @Volatile
-    var onFrameWanted: (() -> Unit)? = null
+    var onFrameWanted: ((String) -> Unit)? = null
 
-    override fun onFrame(frame: Bitmap, changed: List<Rect>?) {
-        primary?.showContent(frame, changed)
+    /** Where content for the monitor with [id] goes; frames are dropped while it shows its number. */
+    fun sinkFor(id: String): FrameSink = FrameSink { frame, changed -> liveOutputs[id]?.showContent(frame, changed) }
+
+    /** Whether the monitor with [id] shows content from [sinkFor] (true) or its number (false). */
+    fun setContent(id: String, content: Boolean) {
+        if (!DisplayLinkNative.available) return
+        handler.post {
+            val changed = if (content) contentMonitors.add(id) else contentMonitors.remove(id)
+            if (changed) publish()
+        }
     }
 
     /** The attached adapters as USB reports them, and the devices and monitors the SDK sees. */
@@ -328,9 +423,14 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
                 fallbackPolls = MAX_FALLBACK_POLLS
                 findMonitors()
             }
-            DisplayLinkNative.HOTPLUG_DISPLAY_REMOVED -> if (id in outputs) loseMonitor(id)
-            DisplayLinkNative.HOTPLUG_DEVICE_REMOVED ->
+            DisplayLinkNative.HOTPLUG_DISPLAY_REMOVED -> {
+                if (offOutputs.remove(id) != null) publish()
+                if (id in outputs) loseMonitor(id)
+            }
+            DisplayLinkNative.HOTPLUG_DEVICE_REMOVED -> {
+                if (offOutputs.keys.removeAll { DisplayIds.deviceOf(it) == id }) publish()
                 outputs.keys.filter { DisplayIds.deviceOf(it) == id }.forEach(::loseMonitor)
+            }
         }
     }
 
@@ -354,9 +454,10 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
         if (adapters.isEmpty() || !_enabled.value) return
         val ids = DisplayLinkNative.nativeListDisplays()?.toList().orEmpty()
         (outputs.keys - ids.toSet()).forEach(::closeMonitor)
+        offOutputs.keys.retainAll(ids.toSet())
         var missing = ids.isEmpty()
-        for (id in ids.sortedWith(DisplayIds.ORDER)) {
-            if (id !in outputs && !turnOn(id)) missing = true
+        for (id in ids.sortedWith(outputs.comparator())) {
+            if (id !in outputs && id !in offOutputs && !turnOn(id)) missing = true
         }
         if (missing) pollAgainSoon() else handler.removeCallbacks(pollForMonitor)
         publish()
@@ -365,16 +466,28 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
     private fun turnOn(id: String): Boolean {
         val slot = DisplayLinkNative.nativeOpenDisplay(id)
         if (slot == 0) return false
+        val identity = MonitorIdentity.of(id, DisplayLinkNative.nativeDisplayEdid(slot)).let { found ->
+            // Identical monitors may report the same serial number; the port tells them apart.
+            val taken = identities.values.any { it.key == found.key } || offOutputs.values.any { it.key == found.key }
+            if (taken) found.copy(key = "${found.key}@$id") else found
+        }
+        if (identity.key in offKeys) {
+            DisplayLinkNative.nativeCloseDisplay(slot)
+            offOutputs[id] = identity
+            return true
+        }
         val modes = DisplayLinkNative.nativeDisplayModes(slot)?.let(DisplayModes::parse)
-        // The user's mode is for the first monitor, which this one is about to be.
-        val first = outputs.isEmpty() || DisplayIds.ORDER.compare(id, outputs.firstKey()) < 0
-        val mode = modes?.choose(if (first) requestedMode else null)
+        val mode = modes?.choose(requestedModes[identity.key])
         val size = mode?.let { DisplayLinkNative.nativePowerOn(slot, it.width, it.height, it.refreshHz) }
         if (modes == null || mode == null || size == null || size.size != 2) {
             DisplayLinkNative.nativeCloseDisplay(slot)
             return false
         }
-        outputs[id] = MonitorOutput(id, slot, modes).apply { this.mode = mode.copy(width = size[0], height = size[1]) }
+        val output = MonitorOutput(id, slot, modes, identity).apply { this.mode = mode.copy(width = size[0], height = size[1]) }
+        // Before adding: the map's order reads it.
+        identities[id] = identity
+        outputs[id] = output
+        liveOutputs[id] = output
         return true
     }
 
@@ -402,6 +515,9 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
 
     private fun closeMonitor(id: String) {
         val output = outputs.remove(id) ?: return
+        // After removing: the map's order reads it.
+        identities.remove(id)
+        liveOutputs.remove(id)
         output.mode = null
         handler.removeCallbacks(output.settle)
         DisplayLinkNative.nativeCloseDisplay(output.slot)
@@ -423,6 +539,7 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
         outputs.keys
             .filter { adapter.serial == null || DisplayIds.isOnAdapter(it, adapter.serial) }
             .forEach(::closeMonitor)
+        offOutputs.keys.removeAll { adapter.serial == null || DisplayIds.isOnAdapter(it, adapter.serial) }
         // The SDK must give the device back before its file descriptor is closed.
         DisplayLinkNative.nativeDetach(adapter.address.busNumber, adapter.address.deviceAddress, adapter.serial)
         adapter.connection.close()
@@ -432,33 +549,28 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
 
     /** Updates the published state, and decides which monitor shows LinkDesk and which a card. */
     private fun publish() {
-        val first = outputs.values.firstOrNull()
-        val promoted = first != null && first !== primary
-        if (first != null && promoted) {
-            first.becomePrimary()
-            primary = first
-            // The user's mode is for the first monitor; switching publishes again.
-            val current = first.mode
-            val chosen = current?.let { first.modes.choose(requestedMode) }
-            if (chosen != null && chosen != current) {
-                switchMode(first, chosen)
-                return
-            }
-        } else if (first == null) {
-            primary = null
-        }
-        // Cards show each monitor's place in the order, which changes as monitors come and go.
+        val firstOutput = outputs.values.firstOrNull()
+        val identifying = SystemClock.uptimeMillis() < identifyUntil
         outputs.values.forEachIndexed { index, output ->
-            if (index > 0 && output.cardNumber != index + 1) showCard(output, index + 1)
+            when {
+                output.id in contentMonitors && !identifying -> if (output.cardNumber != 0) {
+                    output.showContentFromNowOn()
+                    output.frameWanted()
+                }
+                // Cards show each monitor's place in the order, which changes as monitors come and go.
+                output.cardNumber != index + 1 || output.cardCaption != caption(output, index + 1, identifying) ->
+                    showCard(output, index + 1)
+            }
         }
+        _offMonitors.value = offOutputs.map { (id, identity) -> OffMonitor(id, identity) }
         _monitors.value = outputs.values.mapIndexedNotNull { index, output ->
-            output.mode?.let { MonitorInfo(output.id, index + 1, it) }
+            output.mode?.let { MonitorInfo(output.id, output.identity, index + 1, it, output.modes) }
         }
-        val firstMode = first?.mode
+        val firstMode = firstOutput?.mode
         val failed = failure
         _activeSize.value = firstMode?.let { FrameSize(it.width, it.height) }
         _state.value = when {
-            first != null && firstMode != null -> DisplayLinkState.Active(firstMode, first.modes, outputs.size)
+            firstOutput != null && firstMode != null -> DisplayLinkState.Active(firstMode, firstOutput.modes, outputs.size)
             adapters.isNotEmpty() && !_enabled.value -> DisplayLinkState.Stopped
             adapters.isNotEmpty() -> DisplayLinkState.WaitingForMonitor
             failed != null -> DisplayLinkState.Failed(failed)
@@ -466,16 +578,22 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
             _adapterNeedsPermission.value -> DisplayLinkState.PermissionNeeded
             else -> DisplayLinkState.NoAdapter
         }
-        // The first monitor may have changed without changing size: it still needs a frame.
-        if (promoted) first?.frameWanted()
     }
 
-    /** Shows [number] on the monitor, for monitors that show nothing else. */
+    /** Shows [number] on the monitor, for monitors that show nothing else and while identifying. */
     private fun showCard(output: MonitorOutput, number: Int) {
         val mode = output.mode ?: return
-        val card = MonitorCard.draw(mode.width, mode.height, number, context.getString(R.string.monitor_card_caption, number))
-        output.showCard(card, number)
+        val caption = caption(output, number, SystemClock.uptimeMillis() < identifyUntil)
+        val card = MonitorCard.draw(mode.width, mode.height, number, caption)
+        output.showCard(card, number, caption)
         card.recycle()
+    }
+
+    // While identifying, a card names the monitor; otherwise it says how to put something on it.
+    private fun caption(output: MonitorOutput, number: Int, identifying: Boolean): String = when {
+        !identifying -> context.getString(R.string.monitor_card_caption, number)
+        output.identity.name.isNotEmpty() -> context.getString(R.string.monitor_card_identify, number, output.identity.name)
+        else -> context.getString(R.string.monitor_card_identify_unnamed, number)
     }
 
     private fun displayLinkDevices(): List<UsbDevice> =
@@ -488,7 +606,7 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
     }
 
     /** One monitor: sends frames to it and notices when it stops taking them. */
-    private inner class MonitorOutput(val id: String, val slot: Int, val modes: DisplayModes) {
+    private inner class MonitorOutput(val id: String, val slot: Int, val modes: DisplayModes, val identity: MonitorIdentity) {
         /** The mode it is on in; null while it is not shown on. */
         @Volatile
         var mode: DisplayMode? = null
@@ -497,7 +615,7 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
         // cannot replace a card drawn meanwhile.
         private val roleLock = Any()
 
-        /** The number its card shows; 0 while it shows LinkDesk's content, -1 before either. */
+        /** The number its card shows; 0 while it shows content, -1 before either. */
         @Volatile
         var cardNumber = -1
             private set
@@ -518,38 +636,44 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
             needsFullFrame.set(true)
         }
 
-        /** From now on it shows LinkDesk's content. */
-        fun becomePrimary() {
+        /** From now on it shows content from [sinkFor]. */
+        fun showContentFromNowOn() {
             synchronized(roleLock) {
                 cardNumber = 0
                 reset()
             }
         }
 
-        /** Shows LinkDesk's content, unless the monitor shows a card. */
+        /** Shows content, unless the monitor shows a card. */
         fun showContent(frame: Bitmap, changed: List<Rect>?) {
             synchronized(roleLock) {
                 if (cardNumber == 0) send(frame, changed)
             }
         }
 
-        /** Shows [card], numbered [number], instead of LinkDesk's content. */
-        fun showCard(card: Bitmap, number: Int) {
+        /** Shows [card], numbered [number], instead of content. */
+        /** The text its card shows, while [cardNumber] is above 0. */
+        @Volatile
+        var cardCaption: String? = null
+            private set
+
+        fun showCard(card: Bitmap, number: Int, caption: String) {
             synchronized(roleLock) {
                 cardNumber = number
+                cardCaption = caption
                 reset()
                 send(card, null)
             }
         }
 
-        /** Asks for the current picture again: the card, or LinkDesk's content. On the displaylink thread. */
+        /** Asks for the current picture again: the card, or the content. On the displaylink thread. */
         fun frameWanted() {
             when {
                 cardNumber > 0 -> {
                     val index = outputs.keys.indexOf(id)
-                    if (index > 0 && outputs[id] === this) showCard(this, index + 1)
+                    if (index >= 0 && outputs[id] === this) showCard(this, index + 1)
                 }
-                cardNumber == 0 -> onFrameWanted?.invoke()
+                cardNumber == 0 -> onFrameWanted?.invoke(id)
             }
         }
 
@@ -581,10 +705,10 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
                 if (frameLost.getAndSet(false)) frameWanted()
                 return
             }
-            // Still not shown: try again, until repeated failures count the monitor as lost.
-            if (status == DisplayLinkStatus.BUSY || status == DisplayLinkStatus.TIMEOUT) {
-                handler.postDelayed(settle, SETTLE_DELAY_MS)
-            }
+            // Not shown: the frame is wanted again once a settle succeeds, which is tried again
+            // until repeated failures count the monitor as lost.
+            frameLost.set(true)
+            if (!status.displayLost) handler.postDelayed(settle, SETTLE_DELAY_MS)
             onShowFailed(status)
         }
 
@@ -620,5 +744,6 @@ class DisplayLinkOutput(private val context: Context) : FrameSink {
         const val POLL_INTERVAL_MS = 1_000L
         const val MAX_FALLBACK_POLLS = 5
         const val BUSY_RETRY_MS = 5_000L
+        const val IDENTIFY_MS = 3_000L
     }
 }

@@ -66,7 +66,7 @@ class TouchpadActivity : ComponentActivity() {
                     touchpad = touchpad,
                     keyboard = keyboard,
                     inputAvailable = container.inputCapture.inputAvailable,
-                    source = container.sourceSwitch.active,
+                    source = container.desk.focusedSource,
                     mouseConnected = mouseConnected,
                     mouseCaptured = mouseCaptured,
                     onCaptureMouse = {
