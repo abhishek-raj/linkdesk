@@ -50,6 +50,8 @@
     <string name="troubleshooting_title">Troubleshooting</string>
     <string name="action_test_fresco">Test Fresco Logic adapter</string>
     <string name="fresco_test_running">Testing… watch the monitor. This takes about a minute.</string>
+    <string name="fresco_permission_needed">A Fresco Logic (FL2000) VGA/HDMI adapter is connected. Allow LinkDesk to use it as a monitor.</string>
+    <string name="fresco_on_usb2">A Fresco Logic adapter is on a USB 2 port, which only fits 640×480. Use a USB 3 port for higher resolutions.</string>
     <string name="action_copy_report">Copy</string>
     <string name="full_redraw_switch">Redraw the whole screen every frame</string>
     <string name="full_redraw_hint">Slower. Turn on if the monitor shows leftover text or cursor trails.</string>

@@ -75,6 +75,9 @@ class MainActivity : ComponentActivity() {
 
     // Opening the app from Android's "use LinkDesk for this USB device" prompt grants permission.
     private fun handleUsbIntent(intent: Intent) {
-        if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) container.displayLink.rescan()
+        if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+            container.displayLink.rescan()
+            container.fl2000.rescan()
+        }
     }
 }

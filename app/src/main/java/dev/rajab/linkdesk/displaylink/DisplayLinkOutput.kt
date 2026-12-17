@@ -22,6 +22,7 @@ import dev.rajab.linkdesk.display.DisplayMode
 import dev.rajab.linkdesk.display.FrameSink
 import java.util.concurrent.ConcurrentHashMap
 import dev.rajab.linkdesk.display.FrameSize
+import dev.rajab.linkdesk.display.MonitorBackend
 import dev.rajab.linkdesk.display.MonitorCard
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -76,7 +77,7 @@ data class MonitorInfo(
  * dedicated thread; frames are shown on the caller's thread, serialised per monitor by the
  * native layer.
  */
-class DisplayLinkOutput(private val context: Context) {
+class DisplayLinkOutput(private val context: Context) : MonitorBackend {
     private val _state = MutableStateFlow<DisplayLinkState>(
         if (DisplayLinkNative.available) DisplayLinkState.NoAdapter else DisplayLinkState.NotInBuild,
     )
@@ -90,7 +91,7 @@ class DisplayLinkOutput(private val context: Context) {
     private val _monitors = MutableStateFlow<List<MonitorInfo>>(emptyList())
 
     /** Every monitor that is on, in order. */
-    val monitors: StateFlow<List<MonitorInfo>> = _monitors.asStateFlow()
+    override val monitors: StateFlow<List<MonitorInfo>> = _monitors.asStateFlow()
 
     private val _adapterNeedsPermission = MutableStateFlow(false)
 
@@ -141,11 +142,14 @@ class DisplayLinkOutput(private val context: Context) {
     private val _offMonitors = MutableStateFlow<List<OffMonitor>>(emptyList())
 
     /** Monitors that are connected but switched off. */
-    val offMonitors: StateFlow<List<OffMonitor>> = _offMonitors.asStateFlow()
+    override val offMonitors: StateFlow<List<OffMonitor>> = _offMonitors.asStateFlow()
 
     // Show every monitor's number instead of its content until then (uptime ms). Displaylink thread.
     private var identifyUntil = 0L
     private val endIdentify = Runnable { publish() }
+
+    // The numbers cards show, by id, when given (see setNumbers). Confined to the displaylink thread.
+    private var numbers: Map<String, Int> = emptyMap()
 
     // The monitors that show content rather than their number, by id. Confined to the displaylink thread.
     private val contentMonitors = mutableSetOf<String>()
@@ -260,7 +264,7 @@ class DisplayLinkOutput(private val context: Context) {
     }
 
     /** Uses [modes] (by monitor key; others automatic) from now on, switching monitors that are on. */
-    fun setRequestedModes(modes: Map<String, DisplayMode>) {
+    override fun setRequestedModes(modes: Map<String, DisplayMode>) {
         if (!DisplayLinkNative.available || modes == requestedModes) return
         requestedModes = modes
         handler.post {
@@ -276,7 +280,7 @@ class DisplayLinkOutput(private val context: Context) {
      * Arranges the monitors left to right by [order], a list of monitor keys; monitors not in it
      * come after, in port order.
      */
-    fun setOrder(order: List<String>) {
+    override fun setOrder(order: List<String>) {
         if (!DisplayLinkNative.available) return
         handler.post {
             val position = order.withIndex().associate { (index, key) -> key to index }
@@ -292,7 +296,7 @@ class DisplayLinkOutput(private val context: Context) {
      * Switches off the monitors whose keys are in [keys] (they get no frames, saving USB bandwidth
      * and battery) and on the others.
      */
-    fun setOffMonitors(keys: Set<String>) {
+    override fun setOffMonitors(keys: Set<String>) {
         if (!DisplayLinkNative.available || keys == offKeys) return
         offKeys = keys
         handler.post {
@@ -308,7 +312,7 @@ class DisplayLinkOutput(private val context: Context) {
     }
 
     /** Shows every monitor's number for a few seconds, to tell them apart. */
-    fun identify() {
+    override fun identify() {
         if (!DisplayLinkNative.available) return
         handler.post {
             identifyUntil = SystemClock.uptimeMillis() + IDENTIFY_MS
@@ -323,13 +327,13 @@ class DisplayLinkOutput(private val context: Context) {
      * frame again, e.g. after one could not be sent: sources only send changes.
      */
     @Volatile
-    var onFrameWanted: ((String) -> Unit)? = null
+    override var onFrameWanted: ((String) -> Unit)? = null
 
     /** Where content for the monitor with [id] goes; frames are dropped while it shows its number. */
-    fun sinkFor(id: String): FrameSink = FrameSink { frame, changed -> liveOutputs[id]?.showContent(frame, changed) }
+    override fun sinkFor(id: String): FrameSink = FrameSink { frame, changed -> liveOutputs[id]?.showContent(frame, changed) }
 
     /** Whether the monitor with [id] shows content from [sinkFor] (true) or its number (false). */
-    fun setContent(id: String, content: Boolean) {
+    override fun setContent(id: String, content: Boolean) {
         if (!DisplayLinkNative.available) return
         handler.post {
             val changed = if (content) contentMonitors.add(id) else contentMonitors.remove(id)
@@ -337,15 +341,21 @@ class DisplayLinkOutput(private val context: Context) {
         }
     }
 
-    /**
-     * What the monitor with [id] says on its card under its number instead of the usual caption,
-     * e.g. why the phone's screen is no longer shown there; null for the usual one.
-     */
-    fun setCardNote(id: String, note: String?) {
+    override fun setCardNote(id: String, note: String?) {
         if (!DisplayLinkNative.available) return
         handler.post {
             val changed = if (note == null) cardNotes.remove(id) != null else cardNotes.put(id, note) != note
             if (changed) publish()
+        }
+    }
+
+    override fun setNumbers(numbers: Map<String, Int>) {
+        if (!DisplayLinkNative.available) return
+        handler.post {
+            if (numbers != this.numbers) {
+                this.numbers = numbers
+                publish()
+            }
         }
     }
 
@@ -567,14 +577,15 @@ class DisplayLinkOutput(private val context: Context) {
         val firstOutput = outputs.values.firstOrNull()
         val identifying = SystemClock.uptimeMillis() < identifyUntil
         outputs.values.forEachIndexed { index, output ->
+            val number = numberOf(output.id, index)
             when {
                 output.id in contentMonitors && !identifying -> if (output.cardNumber != 0) {
                     output.showContentFromNowOn()
                     output.frameWanted()
                 }
                 // Cards show each monitor's place in the order, which changes as monitors come and go.
-                output.cardNumber != index + 1 || output.cardCaption != caption(output, index + 1, identifying) ->
-                    showCard(output, index + 1)
+                output.cardNumber != number || output.cardCaption != caption(output, number, identifying) ->
+                    showCard(output, number)
             }
         }
         _offMonitors.value = offOutputs.map { (id, identity) -> OffMonitor(id, identity) }
@@ -594,6 +605,9 @@ class DisplayLinkOutput(private val context: Context) {
             else -> DisplayLinkState.NoAdapter
         }
     }
+
+    // A monitor's number on its card: the one given by setNumbers, else its place here.
+    private fun numberOf(id: String, index: Int): Int = numbers[id] ?: (index + 1)
 
     /** Shows [number] on the monitor, for monitors that show nothing else and while identifying. */
     private fun showCard(output: MonitorOutput, number: Int) {
@@ -686,7 +700,7 @@ class DisplayLinkOutput(private val context: Context) {
             when {
                 cardNumber > 0 -> {
                     val index = outputs.keys.indexOf(id)
-                    if (index >= 0 && outputs[id] === this) showCard(this, index + 1)
+                    if (index >= 0 && outputs[id] === this) showCard(this, numberOf(id, index))
                 }
                 cardNumber == 0 -> onFrameWanted?.invoke(id)
             }

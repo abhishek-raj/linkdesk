@@ -1,5 +1,6 @@
 package dev.rajab.linkdesk.fl2000
 
+import dev.rajab.linkdesk.display.DisplayMode
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -54,6 +55,9 @@ data class Fl2000Mode(
         else -> this
     }
 
+    /** How LinkDesk's settings and UI name it; every table mode is 60 Hz. */
+    val displayMode: DisplayMode get() = DisplayMode(width, height, 60)
+
     override fun toString(): String = "${width}x$height@60"
 
     companion object {
@@ -82,6 +86,30 @@ data class Fl2000Mode(
             } else {
                 PixelFormat.RGB565
             }
+
+        /**
+         * The modes LinkDesk offers for a monitor whose EDID offers [edid] (null if unreadable):
+         * the table's modes it offers, or all of them if unknown; at least 640x480, which every
+         * monitor shows. Only 640x480 fits through USB 2.
+         */
+        fun offered(edid: EdidModes?, superSpeed: Boolean): List<Fl2000Mode> = when {
+            !superSpeed -> listOf(VGA_640x480)
+            edid == null -> TABLE
+            else -> TABLE.filter { edid.offers(it.width, it.height) }.ifEmpty { listOf(VGA_640x480) }
+        }
+
+        /**
+         * [requested] if it is [offered]; else the largest offered mode up to 1920x1080, or, for a
+         * monitor whose EDID could not be read ([known] false), 1024x768 if offered, which most
+         * VGA monitors show.
+         */
+        fun choose(offered: List<Fl2000Mode>, requested: DisplayMode?, known: Boolean = true): Fl2000Mode {
+            requested?.let { wanted -> offered.firstOrNull { it.displayMode == wanted }?.let { return it } }
+            if (!known && XGA_1024x768 in offered) return XGA_1024x768
+            return offered.filter { it.width <= 1920 && it.height <= 1080 }
+                .maxByOrNull { it.width.toLong() * it.height }
+                ?: offered.minBy { it.width.toLong() * it.height }
+        }
 
         /**
          * The modes the adapter test tries, given which modes the monitor [offers]: 640x480 on

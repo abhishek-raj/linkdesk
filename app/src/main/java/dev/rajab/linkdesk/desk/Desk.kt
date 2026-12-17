@@ -10,7 +10,7 @@ import dev.rajab.linkdesk.diagnostics.StageTimer
 import dev.rajab.linkdesk.display.ContentSource
 import dev.rajab.linkdesk.display.FrameSink
 import dev.rajab.linkdesk.display.FrameSize
-import dev.rajab.linkdesk.displaylink.DisplayLinkOutput
+import dev.rajab.linkdesk.display.MonitorBackend
 import dev.rajab.linkdesk.displaylink.MonitorInfo
 import dev.rajab.linkdesk.input.MouseSample
 import dev.rajab.linkdesk.mirror.PhoneMirror
@@ -40,7 +40,8 @@ data class DeskState(val screens: List<DeskScreen>, val focused: String) {
  * Threading: main thread, except [frame sinks][sinkFor] and [redraw], which any thread may use.
  */
 class Desk(
-    private val displayLink: DisplayLinkOutput,
+    /** Every monitor, whatever adapter drives it. */
+    private val monitorOutput: MonitorBackend,
     /** Gets the focused screen's frames: the phone's preview and screenshots. */
     private val focusedOutput: FrameSink,
     private val terminals: Terminals,
@@ -336,7 +337,7 @@ class Desk(
         monitors.firstOrNull { it.id == screen }?.mode?.let { FrameSize(it.width, it.height) } ?: phoneSize
 
     private fun sinkFor(screen: String): ScreenSink = screenSinks.getOrPut(screen) {
-        ScreenSink(screen, if (screen == DeskLayout.PHONE) null else displayLink.sinkFor(screen))
+        ScreenSink(screen, if (screen == DeskLayout.PHONE) null else monitorOutput.sinkFor(screen))
     }
 
     // Applying tells the browser which window is focused, and it may tell the desk about its
@@ -402,10 +403,10 @@ class Desk(
         }
         browser.setVisible(anyWindowSeen)
         browser.setFocusedWindow(focusedWindow)
-        monitors.forEach { displayLink.setContent(it.id, layout.itemOn(it.id) != null) }
+        monitors.forEach { monitorOutput.setContent(it.id, layout.itemOn(it.id) != null) }
         // A note stays on a monitor's card until it shows something again, or goes away.
         cardNotes.keys.retainAll { screen -> monitors.any { it.id == screen } && layout.itemOn(screen) == null }
-        monitors.forEach { displayLink.setCardNote(it.id, cardNotes[it.id]) }
+        monitors.forEach { monitorOutput.setCardNote(it.id, cardNotes[it.id]) }
         // Keys and buttons held when the keyboard moves on would otherwise stay held in the item
         // that had it.
         val focusedItem = layout.focusedItem

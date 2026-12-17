@@ -16,12 +16,14 @@ import dev.rajab.linkdesk.diagnostics.CpuMeter
 import dev.rajab.linkdesk.diagnostics.EventLog
 import dev.rajab.linkdesk.display.CompositeFrameSink
 import dev.rajab.linkdesk.display.FrameRatePolicy
+import dev.rajab.linkdesk.display.FrameSize
+import dev.rajab.linkdesk.display.Monitors
 import dev.rajab.linkdesk.display.ContentSource
 import dev.rajab.linkdesk.display.ScreenshotSink
 import dev.rajab.linkdesk.display.SurfacePreviewSink
-import dev.rajab.linkdesk.displaylink.DisplayIds
 import dev.rajab.linkdesk.displaylink.DisplayLinkOutput
 import dev.rajab.linkdesk.displaylink.MonitorInfo
+import dev.rajab.linkdesk.fl2000.Fl2000Output
 import dev.rajab.linkdesk.fl2000.Fl2000Test
 import dev.rajab.linkdesk.input.InputCaptureController
 import dev.rajab.linkdesk.input.InputRouter
@@ -75,8 +77,14 @@ class AppContainer(context: Context) {
 
     val displayLink = DisplayLinkOutput(context)
 
-    /** The Fresco Logic (FL2000) adapter test in Troubleshooting. */
-    val fl2000Test = Fl2000Test(context)
+    /** Fresco Logic (FL2000) adapters, used as monitors like DisplayLink ones. */
+    val fl2000 = Fl2000Output(context)
+
+    /** Every monitor, DisplayLink or Fresco Logic, numbered and arranged together. */
+    val monitors = Monitors(listOf(displayLink, fl2000), appScope)
+
+    /** The Fresco Logic (FL2000) adapter test in Troubleshooting; it borrows the adapters meanwhile. */
+    val fl2000Test = Fl2000Test(context, takeOver = fl2000::releaseForTest, giveBack = fl2000::resumeAfterTest)
 
     /** Each monitor's resolution, and each setup's order and content. */
     val monitorSettings = MonitorSettingsStore(context.getSharedPreferences("monitors", Context.MODE_PRIVATE))
@@ -115,7 +123,7 @@ class AppContainer(context: Context) {
     val phoneMirror = PhoneMirror(context, phoneGestures, controlsPhone = BuildConfig.ACCESSIBILITY_SERVICE)
 
     /** What each monitor (or the phone's preview) shows, and which one has the keyboard. */
-    val desk = Desk(displayLink, phoneSinks, terminals, browser, phoneMirror, ::openTerminal)
+    val desk = Desk(monitors, phoneSinks, terminals, browser, phoneMirror, ::openTerminal)
 
     val inputRouter = InputRouter(desk)
 
@@ -159,14 +167,14 @@ class AppContainer(context: Context) {
 
     init {
         previewSink.onFrameWanted = desk::redrawFocused
-        displayLink.onFrameWanted = desk::redraw
-        appScope.launch { displayLink.monitors.collect(::onMonitorsChanged) }
+        monitors.onFrameWanted = desk::redraw
+        appScope.launch { monitors.monitors.collect(::onMonitorsChanged) }
         desk.onMonitorsShowing = ::saveMonitorsShowing
         appScope.launch {
-            monitorSettings.settings.map { it.modes }.distinctUntilChanged().collect(displayLink::setRequestedModes)
+            monitorSettings.settings.map { it.modes }.distinctUntilChanged().collect(monitors::setRequestedModes)
         }
         appScope.launch {
-            monitorSettings.settings.map { it.off }.distinctUntilChanged().collect(displayLink::setOffMonitors)
+            monitorSettings.settings.map { it.off }.distinctUntilChanged().collect(monitors::setOffMonitors)
         }
         appScope.launch {
             settingsRepository.settings.map { it.outputSize }.distinctUntilChanged().collect(desk::setPhoneSize)
@@ -180,8 +188,8 @@ class AppContainer(context: Context) {
         }
         appScope.launch {
             // Pages are told the first monitor's size, or the phone's while there is none.
-            combine(displayLink.activeSize, settingsRepository.settings) { display, settings ->
-                display ?: settings.outputSize
+            combine(monitors.monitors, settingsRepository.settings) { list, settings ->
+                list.firstOrNull()?.mode?.let { FrameSize(it.width, it.height) } ?: settings.outputSize
             }.distinctUntilChanged().collect(browser::setDefaultSize)
         }
         appScope.launch {
@@ -222,6 +230,7 @@ class AppContainer(context: Context) {
         appScope.launch { resumedActivities.inFront.collect(phoneMirror::setLinkDeskInFront) }
         powerManager.addThermalStatusListener { status -> _thermalStatus.value = status }
         displayLink.start()
+        fl2000.start()
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) = displayLink.setForeground(true)
@@ -250,6 +259,7 @@ class AppContainer(context: Context) {
         browser.close()
         terminals.closeAll()
         displayLink.setEnabled(false)
+        fl2000.setEnabled(false)
     }
 
     /** Undoes [quit] when LinkDesk is opened again. */
@@ -257,6 +267,7 @@ class AppContainer(context: Context) {
         if (!quit) return
         quit = false
         displayLink.setEnabled(true)
+        fl2000.setEnabled(true)
     }
 
     // The monitors of the setup in use, by key.
@@ -268,9 +279,9 @@ class AppContainer(context: Context) {
         val setup = monitorSettings.settings.value.setup(keys)
         setupMonitors = keys
         // The setup's order, else port order; applying it reports the monitors again.
-        val portOrder = monitors.sortedWith(compareBy(DisplayIds.ORDER) { it.id }).map { it.identity.key }
+        val portOrder = monitors.sortedWith(this.monitors.portOrder).map { it.identity.key }
         val order = MonitorSettings.arrange(portOrder, setup.order)
-        if (order != keys) displayLink.setOrder(order)
+        if (order != keys) this.monitors.setOrder(order)
         desk.setMonitors(monitors, saved = monitors.mapNotNull { m -> setup.items[m.identity.key]?.let { m.id to it } }.toMap())
     }
 
@@ -287,7 +298,7 @@ class AppContainer(context: Context) {
     private fun saveMonitorsShowing(showing: Map<String, DeskItem?>) {
         // Quitting closes everything; that is not what the monitors should show next time.
         if (quit) return
-        val monitors = displayLink.monitors.value
+        val monitors = this.monitors.monitors.value
         if (monitors.map { it.identity.key }.toSet() != setupMonitors.toSet()) return
         // Saved windows are counted without the private ones, which are never saved.
         val (privateWindows, windows) = browser.windowsState.value.windows.partition { it.isPrivate }
@@ -303,11 +314,11 @@ class AppContainer(context: Context) {
 
     /** Moves the monitor [id] one place left ([offset] -1) or right (+1), for this setup. */
     fun moveMonitor(id: String, offset: Int) {
-        val monitors = displayLink.monitors.value
-        val key = monitors.firstOrNull { it.id == id }?.identity?.key ?: return
-        val order = MonitorSettings.move(monitors.map { it.identity.key }, key, offset)
+        val shown = monitors.monitors.value
+        val key = shown.firstOrNull { it.id == id }?.identity?.key ?: return
+        val order = MonitorSettings.move(shown.map { it.identity.key }, key, offset)
         monitorSettings.update { settings -> settings.withSetup(order) { it.copy(order = order) } }
-        displayLink.setOrder(order)
+        monitors.setOrder(order)
     }
 
     /** Switches the monitor with key [key] on or off, wherever it is plugged in. */
@@ -317,7 +328,7 @@ class AppContainer(context: Context) {
 
     /** Uses [mode] (null: automatic) on the monitor [id] from now on, wherever it is plugged in. */
     fun setMonitorMode(id: String, mode: DisplayMode?) {
-        val key = displayLink.monitors.value.firstOrNull { it.id == id }?.identity?.key ?: return
+        val key = monitors.monitors.value.firstOrNull { it.id == id }?.identity?.key ?: return
         monitorSettings.update { settings ->
             settings.copy(modes = if (mode == null) settings.modes - key else settings.modes + (key to mode))
         }

@@ -103,6 +103,8 @@ fun MainScreen(
     val displaySize by viewModel.displaySize.collectAsStateWithLifecycle()
     val displayLinkEnabled by viewModel.displayLinkEnabled.collectAsStateWithLifecycle()
     val anotherAdapterNeedsPermission by viewModel.adapterNeedsPermission.collectAsStateWithLifecycle()
+    val frescoNeedsPermission by viewModel.frescoNeedsPermission.collectAsStateWithLifecycle()
+    val frescoOnUsb2 by viewModel.frescoOnUsb2.collectAsStateWithLifecycle()
     val inputAvailable by viewModel.inputAvailable.collectAsStateWithLifecycle()
     val contentSource by viewModel.contentSource.collectAsStateWithLifecycle()
     val deskState by viewModel.deskState.collectAsStateWithLifecycle()
@@ -173,6 +175,11 @@ fun MainScreen(
                     onEnabledChange = viewModel::setDisplayLinkEnabled,
                     onRequestPermission = viewModel::requestDisplayLinkPermission,
                     onRescan = viewModel::rescanDisplayLink,
+                )
+                FrescoSection(
+                    needsPermission = frescoNeedsPermission,
+                    onUsb2 = frescoOnUsb2,
+                    onRequestPermission = viewModel::requestFrescoPermission,
                 )
                 SaveBatterySection(
                     saveBattery = settings.saveBattery,
@@ -1040,6 +1047,21 @@ private fun DisplayLinkSection(
             }
             else -> Unit
         }
+    }
+}
+
+/** Fresco Logic adapters: only shown when one needs permission or sits on a USB 2 port. */
+@Composable
+private fun FrescoSection(needsPermission: Boolean, onUsb2: Boolean, onRequestPermission: () -> Unit) {
+    if (!needsPermission && !onUsb2) return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (needsPermission) {
+            Text(stringResource(R.string.fresco_permission_needed), style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = onRequestPermission) {
+                Text(stringResource(R.string.action_allow_usb))
+            }
+        }
+        if (onUsb2) Text(stringResource(R.string.fresco_on_usb2), style = MaterialTheme.typography.bodySmall)
     }
 }
 

@@ -21,7 +21,9 @@ terminal. A VNC backend for graphical apps is planned.
   while LinkDesk's touchpad screen is open.
 - An SSH server. For Termux: `pkg install openssh`, then `sshd` (listens on port 8022).
 - For a monitor: a DisplayLink USB adapter or dock (USB vendor ID `0x17E9`) and an arm64
-  phone. Ordinary USB-C video (DisplayPort Alt Mode) is not used.
+  phone, or a Fresco Logic FL2000DX USB 3 to VGA/HDMI adapter (USB ID `1d5c:2000`, see
+  [Fresco Logic adapters](#fresco-logic-adapters)). Ordinary USB-C video (DisplayPort Alt Mode)
+  is not used.
 
 ## Build and install
 
@@ -202,12 +204,12 @@ explains Android's "restricted settings" step for apps not installed from Google
     also takes a connected mouse (Android's pointer capture) and keyboard, without the
     accessibility service: this is how the mouse works before Android 14. **Release mouse**
     or Ctrl+Alt+Esc gives the mouse back to the phone.
-11. **Several monitors.** Every connected DisplayLink adapter and every output of a dock is
-    used: a dual-output dock and a single adapter make three monitors. Each monitor shows one
-    thing: a terminal, a browser window, the phone's own screen, or nothing (then it shows its
-    number). On the phone, each monitor has a row: tap **Monitor N** to give it the keyboard and
-    the phone's preview, pick what it shows (a terminal, **New terminal**, a browser window,
-    **Phone screen**, or nothing), its
+11. **Several monitors.** Every connected DisplayLink adapter, every output of a dock and every
+    Fresco Logic adapter is used: a dual-output dock and a single adapter make three monitors.
+    Each monitor shows one thing: a terminal, a browser window, the phone's own screen, or
+    nothing (then it shows its number). On the phone, each monitor has a row: tap **Monitor N**
+    to give it the keyboard and the phone's preview, pick what it shows (a terminal, **New
+    terminal**, a browser window, **Phone screen**, or nothing), its
     resolution, and its place with **←** and **→**; **Identify** shows every monitor's number
     and name on it for a few seconds.
     - Monitors sit side by side, left to right: the pointer moves on to the next monitor at the
@@ -224,7 +226,8 @@ explains Android's "restricted settings" step for apps not installed from Google
       same set gets them back; with a monitor unplugged, the others keep the order and content
       they had with it, and when it comes back it shows what it showed, if that is still
       open and on no other monitor. A set never seen before starts with the monitors in port
-      order. Terminals other than the first do not survive restarting the app.
+      order, DisplayLink ones first. Terminals other than the first do not survive restarting
+      the app.
 12. **Phone screen.** A monitor can show the phone's own screen, mirrored. Choosing **Phone
     screen** for it (or Ctrl+Alt+P) asks on the phone first, with Android's screen-sharing
     question, every time: each answer is good for one session. Meanwhile the monitor says what
@@ -261,7 +264,8 @@ external keyboard/mouse ─▶ InputCaptureService ─▶ SessionManager ─▶ 
                                                        Termux emulator + renderer
                                                                      │
                                                 CompositeFrameSink ─▶ preview
-                                                                   └─▶ DisplayLinkOutput ─▶ JNI ─▶ DisplayLink Direct ─▶ USB adapter
+                                                                   └─▶ Monitors ─▶ DisplayLinkOutput ─▶ JNI ─▶ DisplayLink Direct ─▶ USB adapter
+                                                                                 └─▶ Fl2000Output ─▶ UsbDeviceConnection ─▶ FL2000 adapter
 ```
 
 | Package | Responsibility |
@@ -270,12 +274,13 @@ external keyboard/mouse ─▶ InputCaptureService ─▶ SessionManager ─▶ 
 | `terminal` | `RemoteTerminal` (emulator, rendering, I/O threads), key encoding, mouse reporting |
 | `input` | Accessibility capture service, on-screen touchpad and keyboard, pointer tracking, key routing, capture state |
 | `session` | The terminals' SSH sessions and their lifecycles, outliving the activity |
-| `display` | Frame sinks (preview, screenshot, switchable outputs), monitor number cards, the pointer and its shapes |
+| `display` | Frame sinks (preview, screenshot, switchable outputs), monitor number cards, the pointer and its shapes, all monitors of every adapter type as one row (`Monitors`) |
 | `desk` | What each monitor shows, keyboard focus, the pointer across monitors, saved layouts |
 | `screen` | A private virtual display at the monitor's size, its frame copy and pointer, and input injection into its window |
 | `mirror` | The phone's own screen on a monitor: screen-capture permission, foreground service, letterboxed frames, mouse to touch gestures |
 | `browser` | GeckoView runtime and page, the browser window shown on the virtual display, desktop profile, extensions (install dialogs, toolbar buttons, popups, bundled uBlock Origin), bookmarks and history (`Places`, address suggestions) |
 | `displaylink` | USB permission and adapters, every monitor (detection, EDID identity, modes, on/off), frame output |
+| `fl2000` | Fresco Logic FL2000DX adapters: registers, I²C/EDID, HDMI transmitter, mode setting, frame conversion and streaming, the adapter test |
 | `app/src/main/cpp` | JNI bridge to DisplayLink Direct, libusb build, USB workarounds for non-rooted Android |
 | `ui` | Compose settings screen and preview |
 
@@ -338,6 +343,14 @@ Design notes:
   interface to detect another app (such as DisplayLink Presenter) already driving it. Frames are Android `ARGB_8888` bitmaps sent as the SDK's `XBGR` format.
   Small libc interposers (adapted from the SDK's MIT-licensed Android sample) keep libusb
   away from operations that SELinux denies to apps. Adapter firmware is never updated.
+- **Fresco Logic:** the FL2000DX has no frame buffer, so a thread per monitor streams whole
+  frames over USB bulk transfers without pause, sending the latest complete frame again until a
+  new one is ready. Frames are converted on the thread that renders them into the chip's wire
+  format (RGB24, or RGB565 where RGB24 would exceed about 220 MB/s, with every 8-byte group's
+  halves swapped); only the regions that changed, widened to whole 8-byte groups, are
+  converted, into one of three buffers the stream is not sending. The protocol is described in
+  [docs/fl2000-protocol.md](docs/fl2000-protocol.md); LinkDesk's driver is written from those
+  notes.
 - **Browser:** the browser window is an ordinary Android window (a `Presentation`) on a
   private virtual display that only LinkDesk can draw on. Android renders it with the GPU;
   LinkDesk copies each frame, draws the pointer and sends it to the monitor. Captured input
@@ -608,11 +621,35 @@ so their CPU use cannot be read. **Save a screenshot of the monitor** writes exa
 to Downloads/LinkDesk. If the monitor shows leftover text or cursor trails, turn on
 **Redraw the whole screen every frame**.
 
-**Test Fresco Logic adapter** is an early experiment for FL2000DX USB-to-VGA/HDMI adapters
-(USB ID 1d5c:2000), which LinkDesk cannot use as a monitor yet. It streams a test picture at
-1280x720@60 and then 1920x1080@60 on USB 3 (640x480@60 on USB 2), for 15 seconds each, and
-reports whether the phone kept up; the report can be copied and is also in the log under the tag
-`Fl2000Test`. The adapter's protocol is described in [docs/fl2000-protocol.md](docs/fl2000-protocol.md).
+**Test Fresco Logic adapter** checks an FL2000DX USB-to-VGA/HDMI adapter (USB ID 1d5c:2000).
+It streams a test picture at 1280x720@60 and then 1920x1080@60 on USB 3 (640x480@60 on USB 2),
+for 15 seconds each, and reports whether the phone kept up; the report can be copied and is also
+in the log under the tag `Fl2000Test`. While it runs, monitors on Fresco Logic adapters are
+released; they come back afterwards. The adapter's protocol is described in
+[docs/fl2000-protocol.md](docs/fl2000-protocol.md).
+
+### Fresco Logic adapters
+
+Cheap "USB 3.0 to VGA" and "USB 3.0 to HDMI" adapters with a Fresco Logic FL2000DX chip
+(USB ID 1d5c:2000) work as monitors next to DisplayLink ones: allow LinkDesk to use the adapter
+(from Android's prompt, or **Allow USB access** under **Monitor**), and it appears as another
+monitor row with its resolution, place, on/off switch and **Identify**. The diagnostics report
+(**Copy diagnostics**) has a `fresco logic:` line with each adapter's mode, frames sent and what
+converting frames costs. Limits:
+
+- **USB 3 is needed.** On a USB 2 port (or through a USB 2 hub) the adapter only fits
+  640×480; LinkDesk says so under **Monitor**.
+- **Bandwidth.** The adapter streams every frame all the time: about 250 MB/s at 1920×1080
+  (RGB565), 166 MB/s at 1280×720 (RGB24). The phone has a single USB 3 link (about 400 MB/s in
+  practice), so two 1080p Fresco Logic adapters plus DisplayLink may not all fit; lower the
+  resolution of one if a monitor flickers or drops out. Streaming keeps the CPU and USB busy
+  even while the picture does not change, which costs battery.
+- Modes are the 60 Hz ones from the protocol notes' table (640×480 up to 1920×1080) that the
+  monitor's EDID offers; without a readable EDID, all of them are offered and 1024×768 is
+  chosen.
+- No audio, even on HDMI adapters; VGA adapters give analogue picture quality.
+- A monitor plugged into an adapter after the adapter was is not recognised by name until the
+  adapter is plugged in again.
 
 Only one app can drive a DisplayLink adapter. If LinkDesk says another app is using it, close
 that app; for DisplayLink Presenter, use **Settings › Apps › DisplayLink Presenter › Force stop**
@@ -632,13 +669,13 @@ the old version's service attached after an update.
   Back/Forward to the phone's foreground app: they come from a mouse rather than a keyboard,
   and Android only lets accessibility services intercept keyboard keys.
 - Monitors are arranged in a single row; there is no vertical arrangement, and a monitor
-  cannot mirror another one (only the phone's screen).
+  cannot mirror another one (only the phone's screen). DisplayLink builds are arm64 only.
+  Fresco Logic adapters: see [Fresco Logic adapters](#fresco-logic-adapters).
 - Working the phone through its mirrored screen needs Android 14 or newer for the captured
   mouse; before that the mouse reaches LinkDesk only through its touchpad screen, which is
   then what the phone shows. Its own keyboard and Android's own pointer work as usual. The
   phone's preview, when the monitor showing the phone has the keyboard, shows the phone's
   screen, preview included.
-  DisplayLink builds are arm64 only.
 - Frames are rendered and compressed on the CPU.
 - Google Play would require an accessibility-use declaration; the app is meant for
   sideloading for now.

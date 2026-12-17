@@ -1,5 +1,6 @@
 package dev.rajab.linkdesk.fl2000
 
+import dev.rajab.linkdesk.display.DisplayMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -72,6 +73,36 @@ class Fl2000ModeTest {
         assertEquals(listOf(Fl2000Mode.FHD_1920x1080), Fl2000Mode.testPlan(true) { it != Fl2000Mode.HD_1280x720 })
         assertEquals(listOf(Fl2000Mode.HD_1280x720), Fl2000Mode.testPlan(true) { it != Fl2000Mode.FHD_1920x1080 })
         assertEquals(listOf(Fl2000Mode.VGA_640x480), Fl2000Mode.testPlan(true) { false })
+    }
+
+    @Test
+    fun `offers the monitor's table modes, only 640x480 on USB 2, and at least 640x480`() {
+        val edid = EdidModes(setOf("1280x720@60", "1920x1080@60", "2560x1440@60"), hdmi = true)
+        assertEquals(listOf(Fl2000Mode.HD_1280x720, Fl2000Mode.FHD_1920x1080), Fl2000Mode.offered(edid, superSpeed = true))
+        assertEquals(listOf(Fl2000Mode.VGA_640x480), Fl2000Mode.offered(edid, superSpeed = false))
+        assertEquals(Fl2000Mode.TABLE, Fl2000Mode.offered(null, superSpeed = true))
+        assertEquals(listOf(Fl2000Mode.VGA_640x480), Fl2000Mode.offered(EdidModes(setOf("2560x1440@60"), false), true))
+    }
+
+    @Test
+    fun `chooses the requested mode, else the largest, else 1024x768 for an unknown monitor`() {
+        val offered = listOf(Fl2000Mode.VGA_640x480, Fl2000Mode.XGA_1024x768, Fl2000Mode.SXGA_1280x1024, Fl2000Mode.HD_1280x720)
+        assertEquals(Fl2000Mode.SXGA_1280x1024, Fl2000Mode.choose(offered, null))
+        assertEquals(Fl2000Mode.HD_1280x720, Fl2000Mode.choose(offered, DisplayMode(1280, 720, 60)))
+        assertEquals(Fl2000Mode.SXGA_1280x1024, Fl2000Mode.choose(offered, DisplayMode(1920, 1080, 60)))
+        assertEquals(Fl2000Mode.SXGA_1280x1024, Fl2000Mode.choose(offered, DisplayMode(1280, 720, 75)))
+        assertEquals(Fl2000Mode.XGA_1024x768, Fl2000Mode.choose(offered, null, known = false))
+        assertEquals(Fl2000Mode.FHD_1920x1080, Fl2000Mode.choose(Fl2000Mode.TABLE, null))
+        assertEquals(Fl2000Mode.VGA_640x480, Fl2000Mode.choose(listOf(Fl2000Mode.VGA_640x480), null, known = false))
+    }
+
+    @Test
+    fun `every table mode fills whole swap groups in both formats`() {
+        for (mode in Fl2000Mode.TABLE) {
+            for (format in PixelFormat.entries) {
+                assertEquals("$mode $format", 0, mode.width * mode.height % FrameConversion.unitPixels(format))
+            }
+        }
     }
 
     @Test

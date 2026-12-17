@@ -48,8 +48,16 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val contentSource: StateFlow<ContentSource?> = container.desk.focusedSource
     val deskState: StateFlow<DeskState> = container.desk.state
     val terminals: StateFlow<List<TerminalEntry>> = container.terminals.list
-    val monitors: StateFlow<List<MonitorInfo>> = container.displayLink.monitors
-    val offMonitors: StateFlow<List<OffMonitor>> = container.displayLink.offMonitors
+    val monitors: StateFlow<List<MonitorInfo>> = container.monitors.monitors
+    val offMonitors: StateFlow<List<OffMonitor>> = container.monitors.offMonitors
+
+    /** Whether a connected Fresco Logic adapter still needs the user's permission. */
+    val frescoNeedsPermission: StateFlow<Boolean> = container.fl2000.needsPermission
+
+    /** Whether a Fresco Logic adapter is connected through USB 2, which only fits 640x480. */
+    val frescoOnUsb2: StateFlow<Boolean> = container.fl2000.onUsb2
+
+    fun requestFrescoPermission() = container.fl2000.requestPermission()
 
     /** Switches the monitor with key [key] on or off; off monitors get no frames. */
     fun setMonitorOn(key: String, on: Boolean) = container.setMonitorOn(key, on)
@@ -230,7 +238,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun moveMonitor(id: String, offset: Int) = container.moveMonitor(id, offset)
 
     /** Shows every monitor's number and name for a few seconds. */
-    fun identifyMonitors() = container.displayLink.identify()
+    fun identifyMonitors() = container.monitors.identify()
 
     /** The Fresco Logic adapter test's progress and report. */
     val frescoTest: StateFlow<Fl2000Test.State> = container.fl2000Test.state
@@ -266,6 +274,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 "displaylink=${displayLinkState.value}\n" +
                 "displaylink adapter: ${container.displayLink.adapterSummary()}\n" +
                 "displaylink frames: ${container.displayLink.frameSummary()}\n" +
+                "fresco logic: ${container.fl2000.summary()}\n" +
                 "processes=${container.processSummary()}\n" +
                 "cpu=${container.cpuSummary()}\n" +
                 "thermal=${container.thermalSummary()}\n" +

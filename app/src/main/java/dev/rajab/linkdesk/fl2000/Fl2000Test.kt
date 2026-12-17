@@ -31,8 +31,14 @@ import kotlin.concurrent.thread
  * A self-contained bring-up test for a Fresco Logic FL2000DX adapter: opens it, reports what it
  * is, reads the monitor's EDID, then streams a test picture at 1280x720@60 (and 1920x1080@60 on
  * USB 3) for a while and measures whether the phone keeps up. Produces a plain-text report.
+ * [takeOver] is called before the test (on its thread) to get LinkDesk's own use of the adapters
+ * out of the way, and [giveBack] after it.
  */
-class Fl2000Test(context: Context) {
+class Fl2000Test(
+    context: Context,
+    private val takeOver: () -> Unit = {},
+    private val giveBack: () -> Unit = {},
+) {
     data class State(val running: Boolean = false, val report: String = "")
 
     private val context = context.applicationContext
@@ -53,10 +59,12 @@ class Fl2000Test(context: Context) {
         }
         thread(name = "fl2000-test") {
             try {
+                takeOver()
                 run()
             } catch (e: Exception) {
                 log("FAILED: ${e.javaClass.simpleName}: ${e.message}")
             } finally {
+                giveBack()
                 _state.update { it.copy(running = false) }
             }
         }
