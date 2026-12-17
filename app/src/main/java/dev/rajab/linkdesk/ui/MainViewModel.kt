@@ -20,6 +20,7 @@ import dev.rajab.linkdesk.display.FrameSize
 import dev.rajab.linkdesk.displaylink.DisplayLinkState
 import dev.rajab.linkdesk.displaylink.MonitorInfo
 import dev.rajab.linkdesk.displaylink.OffMonitor
+import dev.rajab.linkdesk.fl2000.Fl2000Test
 import dev.rajab.linkdesk.settings.ConnectionSettings
 import dev.rajab.linkdesk.session.SessionState
 import dev.rajab.linkdesk.session.TerminalEntry
@@ -230,6 +231,12 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     /** Shows every monitor's number and name for a few seconds. */
     fun identifyMonitors() = container.displayLink.identify()
+
+    /** The Fresco Logic adapter test's progress and report. */
+    val frescoTest: StateFlow<Fl2000Test.State> = container.fl2000Test.state
+
+    /** Runs the Fresco Logic adapter test in the background, unless it is running. */
+    fun testFrescoAdapter() = container.fl2000Test.start()
 
     /** Saves what the monitor shows to Downloads/LinkDesk; returns the path, or null. */
     suspend fun saveScreenshot(): String? {

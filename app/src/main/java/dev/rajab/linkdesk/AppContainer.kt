@@ -22,6 +22,7 @@ import dev.rajab.linkdesk.display.SurfacePreviewSink
 import dev.rajab.linkdesk.displaylink.DisplayIds
 import dev.rajab.linkdesk.displaylink.DisplayLinkOutput
 import dev.rajab.linkdesk.displaylink.MonitorInfo
+import dev.rajab.linkdesk.fl2000.Fl2000Test
 import dev.rajab.linkdesk.input.InputCaptureController
 import dev.rajab.linkdesk.input.InputRouter
 import dev.rajab.linkdesk.mirror.PhoneGestures
@@ -73,6 +74,9 @@ class AppContainer(context: Context) {
     val previewSink = SurfacePreviewSink()
 
     val displayLink = DisplayLinkOutput(context)
+
+    /** The Fresco Logic (FL2000) adapter test in Troubleshooting. */
+    val fl2000Test = Fl2000Test(context)
 
     /** Each monitor's resolution, and each setup's order and content. */
     val monitorSettings = MonitorSettingsStore(context.getSharedPreferences("monitors", Context.MODE_PRIVATE))

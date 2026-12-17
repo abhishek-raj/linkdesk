@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- DisplayLink adapters: USB vendor ID 0x17E9. -->
+<!-- USB display adapters LinkDesk opens: DisplayLink (vendor ID 0x17E9) and the
+     Fresco Logic FL2000DX (1D5C:2000) for the adapter test. -->
 <resources>
     <usb-device vendor-id="6121" />
+    <usb-device vendor-id="7516" product-id="8192" />
 </resources>

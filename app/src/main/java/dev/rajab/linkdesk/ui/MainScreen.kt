@@ -1128,6 +1128,28 @@ private fun TroubleshootingSection(fullRedraw: Boolean, onFullRedrawChange: (Boo
         Text(stringResource(R.string.full_redraw_hint), style = MaterialTheme.typography.bodySmall)
         DiagnosticsButton(viewModel)
         ScreenshotButton(viewModel)
+        FrescoTest(viewModel)
+    }
+}
+
+@Composable
+private fun FrescoTest(viewModel: MainViewModel) {
+    val test by viewModel.frescoTest.collectAsStateWithLifecycle()
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    TextButton(onClick = viewModel::testFrescoAdapter, enabled = !test.running) {
+        Text(stringResource(R.string.action_test_fresco))
+    }
+    if (test.running) Text(stringResource(R.string.fresco_test_running), style = MaterialTheme.typography.bodySmall)
+    if (test.report.isNotEmpty()) {
+        SelectionContainer {
+            Text(test.report, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+        }
+        TextButton(onClick = {
+            scope.launch {
+                clipboard.setClipEntry(ClipData.newPlainText("Fresco Logic adapter test", test.report).toClipEntry())
+            }
+        }) { Text(stringResource(R.string.action_copy_report)) }
     }
 }
 

@@ -608,6 +608,12 @@ so their CPU use cannot be read. **Save a screenshot of the monitor** writes exa
 to Downloads/LinkDesk. If the monitor shows leftover text or cursor trails, turn on
 **Redraw the whole screen every frame**.
 
+**Test Fresco Logic adapter** is an early experiment for FL2000DX USB-to-VGA/HDMI adapters
+(USB ID 1d5c:2000), which LinkDesk cannot use as a monitor yet. It streams a test picture at
+1280x720@60 and then 1920x1080@60 on USB 3 (640x480@60 on USB 2), for 15 seconds each, and
+reports whether the phone kept up; the report can be copied and is also in the log under the tag
+`Fl2000Test`. The adapter's protocol is described in [docs/fl2000-protocol.md](docs/fl2000-protocol.md).
+
 Only one app can drive a DisplayLink adapter. If LinkDesk says another app is using it, close
 that app; for DisplayLink Presenter, use **Settings › Apps › DisplayLink Presenter › Force stop**
 and clear its **Open by default** setting so it does not take the adapter when it is plugged in.
