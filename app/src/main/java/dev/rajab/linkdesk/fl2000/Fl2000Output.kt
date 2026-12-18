@@ -49,8 +49,10 @@ import kotlin.concurrent.thread
  * Every adapter is opened, initialised and asked for its monitor's EDID on a control thread,
  * which owns all state. The chip has no frame buffer, so each monitor that is on has a thread
  * that streams frames for as long as it is on, sending the latest complete frame again and
- * again; frames from [sinkFor] are converted to the wire format on the caller's thread. An
- * adapter that fails is closed and tried again a little later.
+ * again; frames from [sinkFor] are converted to the wire format on the caller's thread. While a
+ * monitor is on, the control thread reads its status about once a second, for diagnostics and
+ * to pace frames by the measured refresh rate. An adapter that fails is closed and tried again
+ * a little later.
  */
 class Fl2000Output(context: Context) : MonitorBackend {
     private val context = context.applicationContext
@@ -85,6 +87,9 @@ class Fl2000Output(context: Context) : MonitorBackend {
     @Volatile
     private var offKeys: Set<String> = emptySet()
 
+    @Volatile
+    private var options = Fl2000Options()
+
     // Confined to the control thread.
     private val adapters = linkedMapOf<String, Adapter>()
     private var numbers: Map<String, Int> = emptyMap()
@@ -94,6 +99,7 @@ class Fl2000Output(context: Context) : MonitorBackend {
     private val cardNotes = mutableMapOf<String, String>()
     private var identifyUntil = 0L
     private val endIdentify = Runnable { publish() }
+    private val pollStatus = Runnable { pollStatus() }
     private var enabled = true
 
     // While the adapter test runs, it has the adapters.
@@ -181,15 +187,18 @@ class Fl2000Output(context: Context) : MonitorBackend {
         handler.post {
             for (adapter in adapters.values.toList()) {
                 val screen = adapter.screen ?: continue
-                val chosen = adapter.choose(modes)
-                if (chosen == screen.mode) continue
-                stopScreen(adapter)
-                try {
-                    startScreen(adapter)
-                } catch (e: Exception) {
-                    fail(adapter, "switching to $chosen failed: ${e.message}")
-                }
+                if (adapter.choose(modes) != screen.mode) restartScreen(adapter)
             }
+            publish()
+        }
+    }
+
+    /** Applies the Fresco Logic troubleshooting settings; monitors that are on start again with them. */
+    fun setOptions(options: Fl2000Options) {
+        if (options == this.options) return
+        this.options = options
+        handler.post {
+            for (adapter in adapters.values.toList()) if (adapter.screen != null) restartScreen(adapter)
             publish()
         }
     }
@@ -358,6 +367,7 @@ class Fl2000Output(context: Context) : MonitorBackend {
         }?.takeIf { Edid.parse(it) != null }
         adapter.edidKnown = edid != null
         val modes = edid?.let(EdidModes::parse)
+        adapter.edidModes = modes
         adapter.hdmiSink = modes?.hdmi ?: true
         adapter.offered = Fl2000Mode.offered(modes, adapter.superSpeed)
         adapter.identity = MonitorIdentity.of(adapter.id, edid).let { found ->
@@ -382,13 +392,24 @@ class Fl2000Output(context: Context) : MonitorBackend {
         val link = adapter.link ?: return
         val mode = adapter.choose(requestedModes)
         val format = Fl2000Mode.formatFor(mode, adapter.superSpeed)
+        val options = options
+        val pll = mode.pll(options.exactClocks)
+        // Only the VGA DAC's sync is in question; HDMI dongles keep the chip's default, which works.
+        val polarity = if (link.chip.dongle == Dongle.VGA) {
+            options.syncPolarity.resolve(mode.standardPolarity(adapter.edidModes))
+        } else {
+            null
+        }
         val started = SystemClock.elapsedRealtime()
         link.chip.prepareDisplay()
-        link.chip.setMode(mode, format)
+        link.chip.setMode(mode, format, pll, polarity)
         if (link.chip.dongle == Dongle.HDMI_IT66121) link.chip.ite.videoOn(mode, adapter.hdmiSink)
         val frames = WireFrames(mode.width, mode.height, format)
-        val stream = Fl2000Stream(link.connection, link.endpoint, frames)
-        val screen = Screen(mode, format, frames, stream) { handler.postDelayed({ redrawDropped(adapter) }, REDRAW_DELAY_MS) }
+        val stream = Fl2000Stream(link.connection, link.endpoint, frames, mode.refreshHz(pll), options.paceFrames)
+        val setup = Setup(pll, polarity)
+        val screen = Screen(mode, format, setup, frames, stream) {
+            handler.postDelayed({ redrawDropped(adapter) }, REDRAW_DELAY_MS)
+        }
         adapter.screen = screen
         live[adapter.id] = screen
         screen.thread = thread(name = "fl2000-${adapter.id}") {
@@ -400,7 +421,47 @@ class Fl2000Output(context: Context) : MonitorBackend {
             }
             if (error != null) handler.post { if (adapter.screen === screen) fail(adapter, "streaming stopped: $error") }
         }
-        Log.i(TAG, "${adapter.id}: showing $mode $format after ${SystemClock.elapsedRealtime() - started} ms")
+        handler.removeCallbacks(pollStatus)
+        handler.postDelayed(pollStatus, POLL_MS)
+        Log.i(TAG, "${adapter.id}: showing $mode $format, $setup, ${stream.describePacing()}, " +
+            "after ${SystemClock.elapsedRealtime() - started} ms")
+    }
+
+    private fun restartScreen(adapter: Adapter) {
+        stopScreen(adapter)
+        try {
+            startScreen(adapter)
+        } catch (e: Exception) {
+            fail(adapter, "switching to ${adapter.choose(requestedModes)} failed: ${e.message}")
+        }
+    }
+
+    // Reads 0x8000 of each adapter that streams, by control transfer: for the frame counter, which
+    // gives the real refresh rate, and the line buffer's underflow and overflow flags, which it
+    // tries to clear by writing the status back (§10.3). Runs while any monitor is on.
+    private fun pollStatus() {
+        var streaming = false
+        for (adapter in adapters.values) {
+            val screen = adapter.screen ?: continue
+            val chip = adapter.link?.chip ?: continue
+            streaming = true
+            val log: (String) -> Unit = { Log.i(TAG, "${adapter.id}: $it") }
+            try {
+                val before = System.nanoTime()
+                val status = chip.status()
+                screen.stats.add(status, (before + System.nanoTime()) / 2)?.let(log)
+                if (status.underflow || status.overflow) {
+                    chip.clearFlagsByWriteBack(status)
+                    screen.stats.afterClear(chip.status())?.let(log)
+                }
+                screen.stats.refreshHz?.let(screen.stream::setMeasuredRefresh)
+                screen.pollFailed = false
+            } catch (e: IOException) {
+                if (!screen.pollFailed) Log.w(TAG, "${adapter.id}: reading the status failed: ${e.message}")
+                screen.pollFailed = true
+            }
+        }
+        if (streaming) handler.postDelayed(pollStatus, POLL_MS)
     }
 
     private fun stopScreen(adapter: Adapter) {
@@ -540,6 +601,7 @@ class Fl2000Output(context: Context) : MonitorBackend {
         var id = ""
         var identity: MonitorIdentity? = null
         var edidKnown = false
+        var edidModes: EdidModes? = null
         var hdmiSink = true
         var superSpeed = true
         var offered: List<Fl2000Mode> = listOf(Fl2000Mode.VGA_640x480)
@@ -572,10 +634,17 @@ class Fl2000Output(context: Context) : MonitorBackend {
         }
     }
 
-    /** A monitor that is on: its mode, its frames and the thread streaming them. */
+    /** How a mode was programmed: its PLL value and sync polarity (null: the chip's default). */
+    private data class Setup(val pll: Int, val polarity: SyncPolarity?) {
+        override fun toString(): String =
+            "PLL 0x%08X (%.3f MHz), sync %s".format(pll, Pll.frequencyHz(pll) / 1e6, polarity ?: "chip default")
+    }
+
+    /** A monitor that is on: its mode, its frames, the thread streaming them and what its status showed. */
     private class Screen(
         val mode: Fl2000Mode,
         val format: PixelFormat,
+        val setup: Setup,
         val frames: WireFrames,
         val stream: Fl2000Stream,
         /** A picture could not be converted: the current one is wanted again. Any thread. */
@@ -583,6 +652,12 @@ class Fl2000Output(context: Context) : MonitorBackend {
     ) {
         var thread: Thread? = null
         private val startedAt = SystemClock.elapsedRealtime()
+
+        /** What reading the status showed; on the control thread. */
+        val stats = ScanoutStats()
+
+        /** Whether the last status read failed, so a failure is logged once. */
+        var pollFailed = false
 
         val ageMs: Long get() = SystemClock.elapsedRealtime() - startedAt
 
@@ -637,9 +712,10 @@ class Fl2000Output(context: Context) : MonitorBackend {
             val pictures = frames.converted
             val averageMs = if (pictures > 0) frames.convertNanos / pictures / 1e6 else 0.0
             val averagePixels = if (pictures > 0) frames.convertedPixels / pictures else 0
-            return "%s %s %.0f s: sent %d frames (%.1f/s), ZLP via %s; %d pictures converted, avg %.2f ms max %.2f ms, avg %d px"
-                .format(mode, format, seconds, sent, if (seconds > 0) sent / seconds else 0.0, stream.zlpMethod,
-                    pictures, averageMs, frames.maxConvertNanos / 1e6, averagePixels)
+            return ("%s %s %s %.0f s: sent %d frames (%.1f/s), ZLP via %s, %s; %s; " +
+                "%d pictures converted, avg %.2f ms max %.2f ms, avg %d px")
+                .format(mode, format, setup, seconds, sent, if (seconds > 0) sent / seconds else 0.0, stream.zlpMethod,
+                    stream.describePacing(), stats.describe(), pictures, averageMs, frames.maxConvertNanos / 1e6, averagePixels)
         }
     }
 
@@ -654,5 +730,6 @@ class Fl2000Output(context: Context) : MonitorBackend {
         const val STOP_TIMEOUT_MS = 5_000L
         const val RELEASE_TIMEOUT_S = 15L
         const val SUMMARY_TIMEOUT_S = 3L
+        const val POLL_MS = 1_000L
     }
 }

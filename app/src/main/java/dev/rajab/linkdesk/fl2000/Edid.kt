@@ -43,9 +43,26 @@ object EdidAssembly {
         block.size >= BLOCK_SIZE && block.take(BLOCK_SIZE).sumOf { it.toInt() and 0xFF } and 0xFF == 0
 }
 
-/** The 60 Hz modes a monitor offers, and whether it is an HDMI sink, from its EDID. */
-data class EdidModes(val modes: Set<String>, val hdmi: Boolean) {
+/** One detailed timing from an EDID: its size, totals, refresh and, for separate sync, polarity. */
+data class DetailedTiming(
+    val width: Int,
+    val height: Int,
+    val hTotal: Int,
+    val vTotal: Int,
+    val refreshHz: Int,
+    /** Null unless the descriptor says "digital separate sync", the only kind with both polarities. */
+    val polarity: SyncPolarity?,
+)
+
+/** The 60 Hz modes a monitor offers, whether it is an HDMI sink, and its detailed timings, from its EDID. */
+data class EdidModes(val modes: Set<String>, val hdmi: Boolean, val timings: List<DetailedTiming> = emptyList()) {
     fun offers(width: Int, height: Int): Boolean = key(width, height, 60) in modes
+
+    /** The sync polarity a detailed timing gives for exactly [mode]'s timing (size and totals), if any. */
+    fun polarityOf(mode: Fl2000Mode): SyncPolarity? = timings.firstOrNull {
+        it.polarity != null && it.width == mode.width && it.height == mode.height &&
+            it.hTotal == mode.hTotal && it.vTotal == mode.vTotal
+    }?.polarity
 
     companion object {
         // CEA-861 video codes for progressive 60 Hz modes LinkDesk may use.
@@ -57,6 +74,7 @@ data class EdidModes(val modes: Set<String>, val hdmi: Boolean) {
         /** Parses the base block and any CEA extensions in [edid] (128 bytes per block). */
         fun parse(edid: ByteArray): EdidModes {
             val modes = mutableSetOf<String>()
+            val timings = mutableListOf<DetailedTiming>()
             var hdmi = false
             if (edid.size < EdidAssembly.BLOCK_SIZE) return EdidModes(modes, false)
             // Established timings: 640x480@60, 800x600@60 and 1024x768@60.
@@ -64,7 +82,7 @@ data class EdidModes(val modes: Set<String>, val hdmi: Boolean) {
             if (edid.u8(35) and 0x01 != 0) modes += key(800, 600, 60)
             if (edid.u8(36) and 0x08 != 0) modes += key(1024, 768, 60)
             for (i in 38 until 54 step 2) standardTiming(edid.u8(i), edid.u8(i + 1))?.let(modes::add)
-            for (offset in intArrayOf(54, 72, 90, 108)) detailedTiming(edid, offset)?.let(modes::add)
+            for (offset in intArrayOf(54, 72, 90, 108)) detailedTiming(edid, offset)?.let(timings::add)
             for (block in 1 until edid.size / EdidAssembly.BLOCK_SIZE) {
                 val start = block * EdidAssembly.BLOCK_SIZE
                 if (edid.u8(start) != 0x02) continue
@@ -90,12 +108,13 @@ data class EdidModes(val modes: Set<String>, val hdmi: Boolean) {
                     // Detailed timings run up to the checksum byte; a zero pixel clock ends them.
                     while (offset + 18 <= start + EdidAssembly.BLOCK_SIZE - 1) {
                         if (edid.u8(offset) == 0 && edid.u8(offset + 1) == 0) break
-                        detailedTiming(edid, offset)?.let { modes += it }
+                        detailedTiming(edid, offset)?.let(timings::add)
                         offset += 18
                     }
                 }
             }
-            return EdidModes(modes, hdmi)
+            timings.forEach { modes += key(it.width, it.height, it.refreshHz) }
+            return EdidModes(modes, hdmi, timings)
         }
 
         private fun standardTiming(b1: Int, b2: Int): String? {
@@ -110,17 +129,21 @@ data class EdidModes(val modes: Set<String>, val hdmi: Boolean) {
             return key(width, height, (b2 and 0x3F) + 60)
         }
 
-        private fun detailedTiming(edid: ByteArray, offset: Int): String? {
+        private fun detailedTiming(edid: ByteArray, offset: Int): DetailedTiming? {
             val clock = edid.u8(offset) or (edid.u8(offset + 1) shl 8)
             if (clock == 0) return null
-            if (edid.u8(offset + 17) and 0x80 != 0) return null // interlaced
+            val flags = edid.u8(offset + 17)
+            if (flags and 0x80 != 0) return null // interlaced
             val hActive = edid.u8(offset + 2) or ((edid.u8(offset + 4) and 0xF0) shl 4)
             val hBlank = edid.u8(offset + 3) or ((edid.u8(offset + 4) and 0x0F) shl 8)
             val vActive = edid.u8(offset + 5) or ((edid.u8(offset + 7) and 0xF0) shl 4)
             val vBlank = edid.u8(offset + 6) or ((edid.u8(offset + 7) and 0x0F) shl 8)
             val total = (hActive + hBlank).toLong() * (vActive + vBlank)
             if (total == 0L) return null
-            return key(hActive, vActive, (clock * 10_000.0 / total).roundToInt())
+            // Bits 4:3 = 11 is digital separate sync: bit 2 is V and bit 1 is H, 1 meaning positive.
+            val polarity = if (flags and 0x18 == 0x18) SyncPolarity(flags and 0x02 != 0, flags and 0x04 != 0) else null
+            val refresh = (clock * 10_000.0 / total).roundToInt()
+            return DetailedTiming(hActive, vActive, hActive + hBlank, vActive + vBlank, refresh, polarity)
         }
 
         private fun ByteArray.u8(index: Int): Int = this[index].toInt() and 0xFF

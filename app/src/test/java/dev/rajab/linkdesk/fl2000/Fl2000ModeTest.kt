@@ -59,6 +59,48 @@ class Fl2000ModeTest {
     }
 
     @Test
+    fun `exact PLL values are legal and at least as close to the standard clock as the table's`() {
+        for (mode in Fl2000Mode.TABLE) {
+            val reg = mode.exactPll
+            val vco = Pll.vcoMhz(reg)
+            assertTrue("$mode", Pll.multiplier(reg) in 1..255 && Pll.prescaler(reg) in 1..3 && Pll.divider(reg) in 1..255)
+            assertTrue("$mode", vco in 62.5..1000.0)
+            assertEquals("$mode", Pll.bandFor(vco), Pll.band(reg))
+            assertEquals("$mode", 0, reg and 0xFF009C00.toInt())
+            val exactError = abs(Pll.frequencyHz(reg) - mode.standardClockHz)
+            assertTrue("$mode", exactError <= abs(mode.pixelClockHz - mode.standardClockHz))
+            assertEquals("$mode", mode.pll, mode.pll(exact = false))
+            assertEquals("$mode", reg, mode.pll(exact = true))
+        }
+        assertEquals(74.2424e6, Pll.frequencyHz(Fl2000Mode.HD_1280x720.exactPll), 100.0)
+        assertEquals(108e6, Pll.frequencyHz(Fl2000Mode.SXGA_1280x1024.exactPll), 1e-3)
+        assertEquals(85.5e6, Pll.frequencyHz(Fl2000Mode.WXGA_1366x768.exactPll), 1e-3)
+        // Already exact, or (1080p) already the nearest the PLL gets: the table's value stays.
+        for (mode in listOf(Fl2000Mode.VGA_640x480, Fl2000Mode.SVGA_800x600, Fl2000Mode.XGA_1024x768, Fl2000Mode.FHD_1920x1080)) {
+            assertEquals("$mode", mode.pll, mode.exactPll)
+        }
+    }
+
+    @Test
+    fun `sync polarity follows the standard, the EDID's matching timing and the setting`() {
+        assertEquals(SyncPolarity.NEGATIVE, Fl2000Mode.VGA_640x480.polarity)
+        assertEquals(SyncPolarity.NEGATIVE, Fl2000Mode.XGA_1024x768.polarity)
+        assertEquals(SyncPolarity.POSITIVE, Fl2000Mode.HD_1280x720.polarity)
+        assertEquals(SyncPolarity.POSITIVE, Fl2000Mode.FHD_1920x1080.polarity)
+
+        val fhd = Fl2000Mode.FHD_1920x1080
+        val sameTiming = DetailedTiming(1920, 1080, 2200, 1125, 60, SyncPolarity(hPositive = false, vPositive = true))
+        val otherTiming = DetailedTiming(1920, 1080, 2080, 1111, 60, SyncPolarity.NEGATIVE)
+        assertEquals(SyncPolarity.POSITIVE, fhd.standardPolarity(null))
+        assertEquals(SyncPolarity.POSITIVE, fhd.standardPolarity(EdidModes(emptySet(), false, listOf(otherTiming))))
+        assertEquals(sameTiming.polarity, fhd.standardPolarity(EdidModes(emptySet(), false, listOf(otherTiming, sameTiming))))
+
+        assertEquals(SyncPolarity.NEGATIVE, SyncPolarityChoice.STANDARD.resolve(SyncPolarity.NEGATIVE))
+        assertEquals(null, SyncPolarityChoice.CHIP_DEFAULT.resolve(SyncPolarity.POSITIVE))
+        assertEquals(SyncPolarity(hPositive = true, vPositive = false), SyncPolarityChoice.OPPOSITE.resolve(SyncPolarity(false, true)))
+    }
+
+    @Test
     fun `RGB24 only where it fits comfortably on USB 3`() {
         assertEquals(PixelFormat.RGB24, Fl2000Mode.formatFor(Fl2000Mode.HD_1280x720, superSpeed = true))
         assertEquals(PixelFormat.RGB565, Fl2000Mode.formatFor(Fl2000Mode.FHD_1920x1080, superSpeed = true))

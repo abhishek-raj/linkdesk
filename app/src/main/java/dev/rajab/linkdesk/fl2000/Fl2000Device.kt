@@ -25,6 +25,9 @@ class Fl2000Device(
     private val lock = Any()
     private var cachedPll: Int? = null
 
+    // 0x8004's sync polarity bits as found at the first init, i.e. the chip's own default.
+    private var defaultPolarityBits: Int? = null
+
     var dongle: Dongle = Dongle.VGA
         private set
 
@@ -99,8 +102,10 @@ class Fl2000Device(
     fun init(log: (String) -> Unit) {
         rejectLowPowerStates()
         appReset()
+        val format = read(REG_FORMAT)
+        if (defaultPolarityBits == null) defaultPolarityBits = format and POLARITY_MASK
         log("after reset: 0x8004=0x%08X 0x8020=0x%08X 0x802C=0x%08X status %s".format(
-            read(REG_FORMAT), read(REG_I2C_CONTROL), read(REG_PLL), status()))
+            format, read(REG_I2C_CONTROL), read(REG_PLL), status()))
         val id = i2cReadRaw(It66121.ADDRESS, 0)
         dongle = if (id.ok && It66121.isIt66121(id.value)) Dongle.HDMI_IT66121 else Dongle.VGA
         log("I2C 0x4C+0: ok=${id.ok} value=0x%08X control=0x%08X".format(id.value, id.control))
@@ -151,20 +156,28 @@ class Fl2000Device(
     }
 
     /**
-     * Programs [mode] in [format] (bulk pipe, ZLP end-of-frame), then re-selects the streaming
-     * interface. HDMI dongles still need [It66121.videoOn] afterwards.
+     * Programs [mode] in [format] (bulk pipe, ZLP end-of-frame) with PLL value [pll] and sync
+     * [polarity] (null: the chip's default, as found at [init]), then re-selects the streaming interface. HDMI
+     * dongles still need [It66121.videoOn] afterwards.
+     *
+     * A set polarity bit is taken to mean positive sync; that is unverified on hardware.
      */
-    fun setMode(mode: Fl2000Mode, format: PixelFormat) = synchronized(lock) {
+    fun setMode(
+        mode: Fl2000Mode,
+        format: PixelFormat,
+        pll: Int = mode.pll,
+        polarity: SyncPolarity? = null,
+    ) = synchronized(lock) {
         val timing = if (dongle == Dongle.HDMI_IT66121) mode.forHdmi() else mode
-        if (cachedPll != mode.pll) {
-            write(REG_PLL, mode.pll)
-            cachedPll = mode.pll
+        if (cachedPll != pll) {
+            write(REG_PLL, pll)
+            cachedPll = pll
         }
         appReset()
-        val pll = read(REG_PLL)
-        if (pll != mode.pll) {
+        val readBack = read(REG_PLL)
+        if (readBack != pll) {
             cachedPll = null
-            throw Fl2000Exception("PLL reads 0x%08X, expected 0x%08X".format(pll, mode.pll))
+            throw Fl2000Exception("PLL reads 0x%08X, expected 0x%08X".format(readBack, pll))
         }
         for (bit in intArrayOf(22, 24, 19, 21, 13, 27, 28, 29)) clearBit(REG_ACLK_CTRL, bit)
         setBit(REG_ACLK_CTRL, 28)
@@ -172,6 +185,17 @@ class Fl2000Device(
         for (bit in intArrayOf(28, 6, 31, 24, 25, 26, 27, 1)) clearBit(REG_FORMAT, bit)
         setBit(REG_FORMAT, 0)
         if (format == PixelFormat.RGB565) setBit(REG_FORMAT, 6)
+        // Without a choice, the bits go back to the chip's default (left alone if unknown).
+        val polarityBits = when {
+            polarity != null ->
+                (if (polarity.hPositive) 1 shl H_POSITIVE_BIT else 0) or (if (polarity.vPositive) 1 shl V_POSITIVE_BIT else 0)
+            else -> defaultPolarityBits
+        }
+        if (polarityBits != null) {
+            for (bit in intArrayOf(H_POSITIVE_BIT, V_POSITIVE_BIT)) {
+                if (polarityBits and (1 shl bit) != 0) setBit(REG_FORMAT, bit) else clearBit(REG_FORMAT, bit)
+            }
+        }
         setBit(REG_FORMAT, 7)
         writeChecked(REG_H_TIMING1, timing.hTiming1)
         writeChecked(REG_H_TIMING2, timing.hTiming2)
@@ -241,6 +265,11 @@ class Fl2000Device(
         const val REG_ACLK_CTRL = 0x803C
         const val REG_RESET = 0x8048
         const val REG_CTRL3 = 0x8088
+
+        // 0x8004 sync polarity bits; set is assumed to mean positive.
+        private const val H_POSITIVE_BIT = 2
+        private const val V_POSITIVE_BIT = 3
+        private const val POLARITY_MASK = (1 shl H_POSITIVE_BIT) or (1 shl V_POSITIVE_BIT)
 
         private const val DONE = 1 shl 31
         private const val MONITOR_DETECT_BIT = 28

@@ -51,6 +51,17 @@
     <string name="action_test_fresco">Test Fresco Logic adapter</string>
     <string name="fresco_test_running">Testing… watch the monitor. This takes about a minute.</string>
     <string name="fresco_permission_needed">A Fresco Logic (FL2000) VGA/HDMI adapter is connected. Allow LinkDesk to use it as a monitor.</string>
+    <string name="fresco_settings_title">Fresco Logic</string>
+    <string name="fresco_sync_polarity_label">Sync polarity</string>
+    <string name="fresco_sync_polarity_standard">Standard for the mode</string>
+    <string name="fresco_sync_polarity_chip_default">Chip default</string>
+    <string name="fresco_sync_polarity_opposite">Opposite of standard</string>
+    <string name="fresco_sync_polarity_hint">VGA adapters only. If lines are shifted, a straight edge looks bent, or the picture is off centre, try the other choices and keep the one that looks right.</string>
+    <string name="fresco_pace_frames_switch">Pace frames</string>
+    <string name="fresco_pace_frames_hint">Sends one frame per refresh of the monitor, timed by the adapter\'s frame counter, rather than as fast as the adapter takes them. Turn off if the monitor flickers more with it on.</string>
+    <string name="fresco_exact_clocks_switch">Exact pixel clocks</string>
+    <string name="fresco_exact_clocks_hint">Uses the standard pixel clock of each resolution, or the nearest the adapter can make, rather than Fresco Logic\'s table, e.g. 74.24 instead of 74.29 MHz for 1280×720 and 108 instead of 107.8 MHz for 1280×1024. 1920×1080 keeps 148.33 MHz: 148.5 MHz is out of the adapter\'s reach.</string>
+    <string name="fresco_settings_apply">A change applies at once: monitors on Fresco Logic adapters start again and go black for a moment.</string>
     <string name="fresco_on_usb2">A Fresco Logic adapter is on a USB 2 port, which only fits 640×480. Use a USB 3 port for higher resolutions.</string>
     <string name="action_copy_report">Copy</string>
     <string name="full_redraw_switch">Redraw the whole screen every frame</string>

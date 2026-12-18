@@ -345,7 +345,8 @@ Design notes:
   away from operations that SELinux denies to apps. Adapter firmware is never updated.
 - **Fresco Logic:** the FL2000DX has no frame buffer, so a thread per monitor streams whole
   frames over USB bulk transfers without pause, sending the latest complete frame again until a
-  new one is ready. Frames are converted on the thread that renders them into the chip's wire
+  new one is ready, one frame per refresh on deadlines timed by the adapter's frame counter
+  (which the control thread reads once a second). Frames are converted on the thread that renders them into the chip's wire
   format (RGB24, or RGB565 where RGB24 would exceed about 220 MB/s, with every 8-byte group's
   halves swapped); only the regions that changed, widened to whole 8-byte groups, are
   converted, into one of three buffers the stream is not sending. The protocol is described in
@@ -634,8 +635,13 @@ Cheap "USB 3.0 to VGA" and "USB 3.0 to HDMI" adapters with a Fresco Logic FL2000
 (USB ID 1d5c:2000) work as monitors next to DisplayLink ones: allow LinkDesk to use the adapter
 (from Android's prompt, or **Allow USB access** under **Monitor**), and it appears as another
 monitor row with its resolution, place, on/off switch and **Identify**. The diagnostics report
-(**Copy diagnostics**) has a `fresco logic:` line with each adapter's mode, frames sent and what
-converting frames costs. Limits:
+(**Copy diagnostics**) has a `fresco logic:` line with each adapter's mode, pixel clock, sync
+polarity, frames sent, pacing, the refresh rate the adapter measures, how often its line
+buffer under- or overflowed, and what converting frames costs.
+
+Under **Troubleshooting › Fresco Logic**, **Sync polarity**, **Pace frames** and **Exact pixel
+clocks** change how the adapters drive their monitors, for when a picture flickers or its lines
+are out of step; a change restarts the monitors on Fresco Logic adapters at once. Limits:
 
 - **USB 3 is needed.** On a USB 2 port (or through a USB 2 hub) the adapter only fits
   640×480; LinkDesk says so under **Monitor**.

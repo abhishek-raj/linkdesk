@@ -207,6 +207,9 @@ class AppContainer(context: Context) {
             }
         }
         appScope.launch {
+            settingsRepository.settings.map { it.fresco }.distinctUntilChanged().collect(fl2000::setOptions)
+        }
+        appScope.launch {
             settingsRepository.settings
                 .map { it.fullRedraw }
                 .distinctUntilChanged()

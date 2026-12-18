@@ -4,6 +4,8 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import dev.rajab.linkdesk.display.DisplayMode
 import dev.rajab.linkdesk.display.PointerSize
+import dev.rajab.linkdesk.fl2000.Fl2000Options
+import dev.rajab.linkdesk.fl2000.SyncPolarityChoice
 import dev.rajab.linkdesk.terminal.TerminalFontChoice
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +31,9 @@ class SettingsRepository(private val preferences: SharedPreferences) {
             putString(KEY_POINTER_SIZE, settings.pointerSize.name)
             putString(KEY_TERMINAL_FONT, settings.terminalFont.name)
             putString(KEY_TERMINAL_FONT_FILE_NAME, settings.terminalFontFileName)
+            putString(KEY_FRESCO_SYNC_POLARITY, settings.fresco.syncPolarity.name)
+            putBoolean(KEY_FRESCO_PACE_FRAMES, settings.fresco.paceFrames)
+            putBoolean(KEY_FRESCO_EXACT_CLOCKS, settings.fresco.exactClocks)
         }
         _settings.value = settings
     }
@@ -63,6 +68,13 @@ class SettingsRepository(private val preferences: SharedPreferences) {
                 ?.let { name -> TerminalFontChoice.entries.firstOrNull { it.name == name } }
                 ?: defaults.terminalFont,
             terminalFontFileName = preferences.getString(KEY_TERMINAL_FONT_FILE_NAME, null),
+            fresco = Fl2000Options(
+                syncPolarity = preferences.getString(KEY_FRESCO_SYNC_POLARITY, null)
+                    ?.let { name -> SyncPolarityChoice.entries.firstOrNull { it.name == name } }
+                    ?: defaults.fresco.syncPolarity,
+                paceFrames = preferences.getBoolean(KEY_FRESCO_PACE_FRAMES, defaults.fresco.paceFrames),
+                exactClocks = preferences.getBoolean(KEY_FRESCO_EXACT_CLOCKS, defaults.fresco.exactClocks),
+            ),
         )
     }
 
@@ -82,5 +94,8 @@ class SettingsRepository(private val preferences: SharedPreferences) {
         const val KEY_POINTER_SIZE = "pointer_size"
         const val KEY_TERMINAL_FONT = "terminal_font"
         const val KEY_TERMINAL_FONT_FILE_NAME = "terminal_font_file_name"
+        const val KEY_FRESCO_SYNC_POLARITY = "fresco_sync_polarity"
+        const val KEY_FRESCO_PACE_FRAMES = "fresco_pace_frames"
+        const val KEY_FRESCO_EXACT_CLOCKS = "fresco_exact_clocks"
     }
 }

@@ -441,6 +441,15 @@ Every row matches exactly. DRM also validated a self-synthesised 2560x1080 mode
 **Sync polarity:** REF never sets 0x8004 bits 2/3, so the hardware default is used.
 Open question 3 in §13 covers checking whether that default is correct.
 
+LinkDesk (VGA dongles only) sets each mode's standard polarity: DMT or CEA-861 for its
+table modes (640x480 and 1024x768 −/−, the others +/+), or the polarity of an EDID detailed
+timing with the same size and totals ("digital separate sync" descriptors only). It assumes
+that a set bit means positive sync; that is unverified, so the Troubleshooting setting
+"Sync polarity" also offers "Chip default" (the bits as read at init, which LinkDesk never wrote before) and
+"Opposite of standard". After the format bit and before bit 7, each is set or cleared
+on its own (one bit per read-modify-write); with "Chip default" they go back to the value
+read at init. HDMI dongles keep the chip's default.
+
 ### 8.2 Pixel clock PLL (0x802C)
 
 | Bits | Field |
@@ -481,7 +490,20 @@ for P in 1..3:
 reg = M<<16 | band(vco)<<13 | P<<8 | D
 ```
 
-For the modes listed in §8.4, use the table values. They are known to work.
+For the modes listed in §8.4, the table values are known to work. LinkDesk's "Exact pixel
+clocks" setting (on by default) instead runs this search for each mode's standard clock and
+uses the result where it is closer than the table's value:
+
+| Mode | Standard | Table | Exact |
+|---|---|---|---|
+| 1280x720 | 74.25 MHz | 74.286 (52/1/7) | 0x00F5630B → 74.242 (245/3/11) |
+| 1280x1024, 1600x900 | 108.0 | 107.778 (97/1/9) | 0x00366105 → 108.000 (54/1/5) |
+| 1366x768 | 85.5 | 85.833 (103/2/6) | 0x00AB620A → 85.500 (171/2/10) |
+
+640x480 (CEA-861's 25.2 MHz), 800x600 and 1024x768 are exact in the table already.
+**148.5 MHz (1080p) cannot be made** within M ≤ 255, P ≤ 3 and a VCO of at most 1000 MHz:
+148.333 (the table's 89/1/6) and 148.667 are equally close, so 1080p keeps the table value.
+Whether P = 3 (720p) adds visible jitter is unverified.
 
 **Real rate vs formula:** the formula's 10 MHz reference is slightly off. The real
 frame rate differs from the computed one by a mode-dependent 0.1–0.6%. To measure
@@ -700,6 +722,13 @@ re-align the frame boundary (`drm/driver/fl2000_drv.c:238-240`).
 **Clearing the underflow/overflow flags:** DRM writes the observed 0x8000 value back.
 EXT says that has no effect and that 0x8004 bit 12 clears them instead. Unverified.
 
+LinkDesk reads 0x8000 about once a second while a monitor streams (control transfers on
+its control thread, not the streaming thread). It reports, in the diagnostics line, the
+refresh rate the frame counter gives since streaming began (allowing for the counter
+wrapping), how many samples had bit 8 or 9 set, and, after writing a status with either
+flag set back to 0x8000, how often a re-read still showed them. Changes go to logcat
+(tag `Fl2000Output`). It never pulses 0x8004 bit 12 while streaming.
+
 ### 10.4 Pacing and blinks [HW, DRM only]
 
 If you keep the queue saturated (NAK-locked), the chip occasionally races its
@@ -714,6 +743,24 @@ DRM's fix (`drm/notes/PROTOCOL.md:238-271`, `drm/driver/fl2000_drv.c:50-66,246-2
   sampled *before* submitting.
 
 The remaining blinks are bandwidth-margin underflows.
+
+**LinkDesk's pacing** (setting "Pace frames", on by default; off sends frames back to back
+as before), my own design along those lines:
+
+- Each frame's chunks and ZLP are queued as requests free up, but the next frame is only
+  started at its deadline. The first deadline is one period after streaming starts.
+- The period starts from the PLL formula's refresh rate and switches to the frame
+  counter's once it has been measured over at least 10 s (and is within 5% of nominal).
+- Just before starting a frame, the backlog *b* (bytes of earlier frames queued but not
+  finished, in frames) is sampled. Next deadline = this deadline + period × (1 + c), with
+  c = 0.1 × (*b* − 0.25), limited to ±0.05. So about a quarter of a frame is still queued
+  when the next one starts: one frame ahead of scan-out, with a few ms of slack.
+- If the next deadline has already passed (the thread was held up for a period or more),
+  the chain restarts from now instead of sending frames back to back.
+- Chunks are a 16th of a frame (whole 1 KiB packets, 64–256 KiB) so the backlog is known
+  finely enough; at most 4 MiB is in flight per adapter.
+
+Whether this removes blinks on real hardware is unverified.
 
 **frame_sync (0x8004 bit 1)** makes scan-out wait for delivery, which in principle is
 a "repeat-free" mode. DRM tried it: the refresh rate wobbles with host jitter and the
@@ -919,11 +966,13 @@ Phone OTG supplies vary.
    must be a multiple of 8. Whether non-final short chunks break frames.
 3. The default and required sync polarity (0x8004 bits 2/3) for VGA monitors that
    care, for example 640x480 −/−, 1024x768 −/−, 720p +/+. Read 0x8004 after reset
-   to see the default.
+   to see the default. LinkDesk assumes set = positive; its "Sync polarity" setting
+   lets a user compare (§8.1).
 4. Whether VGA EDID at 0x50 works before 0x8020 bits 28/30 are set, and whether those
    bits survive the app reset that the mode set performs.
 5. What the 1-byte interrupt payload encodes.
-6. Clearing underflow/overflow flags: 0x8000 write-back vs 0x8004 bit 12.
+6. Clearing underflow/overflow flags: 0x8000 write-back vs 0x8004 bit 12. LinkDesk's
+   diagnostics line reports whether the write-back leaves them set (§10.3).
 7. Whether RGB555+RLE (REF) or 8-bit mode actually displays correctly on USB 2.
    Nobody but Fresco has tested either.
 8. The cause of the IT66121 DDC "lost first 3 bytes" quirk, and a correct way to read

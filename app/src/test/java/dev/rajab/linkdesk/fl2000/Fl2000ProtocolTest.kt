@@ -2,6 +2,8 @@ package dev.rajab.linkdesk.fl2000
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,6 +39,27 @@ class Fl2000ProtocolTest {
         assertEquals(100.0, counter.hardwareFps, 1e-9)
         assertEquals(1, counter.underflowReads)
         assertEquals(0, counter.overflowReads)
+    }
+
+    @Test
+    fun `scan-out stats measure the refresh across a counter wrap and count flags`() {
+        val stats = ScanoutStats()
+        // 60 frames a second for 12 s, starting just before the 16-bit counter wraps.
+        for (second in 0..12) {
+            val counter = (65500 + 60 * second) and 0xFFFF
+            val flags = if (second == 3) 1 shl 8 else 0
+            stats.add(VgaStatus((counter shl 10) or flags), second * 1_000_000_000L)
+            if (second == 9) assertNull(stats.refreshHz)
+        }
+        assertEquals(60.0, stats.refreshHz!!, 1e-9)
+        assertEquals(13, stats.samples)
+        assertEquals(1, stats.underflowSamples)
+        assertEquals(0, stats.overflowSamples)
+        assertNotNull(stats.afterClear(VgaStatus(1 shl 9)))
+        assertNull(stats.afterClear(VgaStatus(1 shl 9)))
+        assertNotNull(stats.afterClear(VgaStatus(0)))
+        assertEquals(2, stats.stillSetAfterClear)
+        assertEquals(3, stats.clears)
     }
 
     @Test

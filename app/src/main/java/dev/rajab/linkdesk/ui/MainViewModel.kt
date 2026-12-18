@@ -20,6 +20,7 @@ import dev.rajab.linkdesk.display.FrameSize
 import dev.rajab.linkdesk.displaylink.DisplayLinkState
 import dev.rajab.linkdesk.displaylink.MonitorInfo
 import dev.rajab.linkdesk.displaylink.OffMonitor
+import dev.rajab.linkdesk.fl2000.Fl2000Options
 import dev.rajab.linkdesk.fl2000.Fl2000Test
 import dev.rajab.linkdesk.settings.ConnectionSettings
 import dev.rajab.linkdesk.session.SessionState
@@ -224,6 +225,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun setPointerSize(size: PointerSize) = container.settingsRepository.save(settings.value.copy(pointerSize = size))
 
     fun setNaturalScroll(enabled: Boolean) = container.settingsRepository.save(settings.value.copy(naturalScroll = enabled))
+
+    /** Saves the Fresco Logic troubleshooting settings; monitors on such adapters start again with them. */
+    fun setFrescoOptions(options: Fl2000Options) = container.settingsRepository.save(settings.value.copy(fresco = options))
 
     /** The browser's frame-rate limit now, lowered from the user's choice while the phone is hot. */
     val frameRateLimit: StateFlow<Int> = container.frameRateLimit

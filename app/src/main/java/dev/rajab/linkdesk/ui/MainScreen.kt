@@ -76,6 +76,8 @@ import dev.rajab.linkdesk.display.PointerSize
 import dev.rajab.linkdesk.display.DisplayMode
 import dev.rajab.linkdesk.display.SurfacePreviewSink
 import dev.rajab.linkdesk.displaylink.DisplayLinkState
+import dev.rajab.linkdesk.fl2000.Fl2000Options
+import dev.rajab.linkdesk.fl2000.SyncPolarityChoice
 import dev.rajab.linkdesk.input.CaptureHotkey
 import dev.rajab.linkdesk.input.InputCaptureService
 import dev.rajab.linkdesk.session.SessionState
@@ -273,6 +275,8 @@ fun MainScreen(
                 TroubleshootingSection(
                     fullRedraw = settings.fullRedraw,
                     onFullRedrawChange = viewModel::setFullRedraw,
+                    fresco = settings.fresco,
+                    onFrescoChange = viewModel::setFrescoOptions,
                     viewModel = viewModel,
                 )
             }
@@ -1139,7 +1143,13 @@ private fun FramePreview(sink: SurfacePreviewSink, widthPx: Int, heightPx: Int) 
 private fun SshTarget.display(): String = "$username@$host:$port"
 
 @Composable
-private fun TroubleshootingSection(fullRedraw: Boolean, onFullRedrawChange: (Boolean) -> Unit, viewModel: MainViewModel) {
+private fun TroubleshootingSection(
+    fullRedraw: Boolean,
+    onFullRedrawChange: (Boolean) -> Unit,
+    fresco: Fl2000Options,
+    onFrescoChange: (Fl2000Options) -> Unit,
+    viewModel: MainViewModel,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.troubleshooting_title), style = MaterialTheme.typography.titleMedium)
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1151,8 +1161,61 @@ private fun TroubleshootingSection(fullRedraw: Boolean, onFullRedrawChange: (Boo
         DiagnosticsButton(viewModel)
         ScreenshotButton(viewModel)
         FrescoTest(viewModel)
+        FrescoSettings(fresco, onFrescoChange)
     }
 }
+
+/** Settings for comparing how a monitor on a Fresco Logic adapter looks with each. */
+@Composable
+private fun FrescoSettings(options: Fl2000Options, onChange: (Fl2000Options) -> Unit) {
+    Text(stringResource(R.string.fresco_settings_title), style = MaterialTheme.typography.titleSmall)
+    SyncPolarityControl(options.syncPolarity) { onChange(options.copy(syncPolarity = it)) }
+    Text(stringResource(R.string.fresco_sync_polarity_hint), style = MaterialTheme.typography.bodySmall)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.fresco_pace_frames_switch), modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Switch(checked = options.paceFrames, onCheckedChange = { onChange(options.copy(paceFrames = it)) })
+    }
+    Text(stringResource(R.string.fresco_pace_frames_hint), style = MaterialTheme.typography.bodySmall)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.fresco_exact_clocks_switch), modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Switch(checked = options.exactClocks, onCheckedChange = { onChange(options.copy(exactClocks = it)) })
+    }
+    Text(stringResource(R.string.fresco_exact_clocks_hint), style = MaterialTheme.typography.bodySmall)
+    Text(stringResource(R.string.fresco_settings_apply), style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun SyncPolarityControl(choice: SyncPolarityChoice, onChoose: (SyncPolarityChoice) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.fresco_sync_polarity_label), modifier = Modifier.weight(1f))
+        Box {
+            OutlinedButton(onClick = { expanded = true }) { Text(syncPolarityLabel(choice)) }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                for (item in SyncPolarityChoice.entries) {
+                    DropdownMenuItem(
+                        text = { Text(syncPolarityLabel(item)) },
+                        onClick = {
+                            expanded = false
+                            onChoose(item)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun syncPolarityLabel(choice: SyncPolarityChoice): String = stringResource(
+    when (choice) {
+        SyncPolarityChoice.STANDARD -> R.string.fresco_sync_polarity_standard
+        SyncPolarityChoice.CHIP_DEFAULT -> R.string.fresco_sync_polarity_chip_default
+        SyncPolarityChoice.OPPOSITE -> R.string.fresco_sync_polarity_opposite
+    },
+)
 
 @Composable
 private fun FrescoTest(viewModel: MainViewModel) {

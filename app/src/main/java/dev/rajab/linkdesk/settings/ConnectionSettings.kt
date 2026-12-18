@@ -2,6 +2,7 @@ package dev.rajab.linkdesk.settings
 
 import dev.rajab.linkdesk.display.FrameSize
 import dev.rajab.linkdesk.display.PointerSize
+import dev.rajab.linkdesk.fl2000.Fl2000Options
 import dev.rajab.linkdesk.ssh.SshTarget
 import dev.rajab.linkdesk.terminal.TerminalFontChoice
 
@@ -29,6 +30,8 @@ data class ConnectionSettings(
     val terminalFont: TerminalFontChoice = TerminalFontChoice.BUNDLED,
     /** The name of the font file the user picked, shown on the phone; null if none. */
     val terminalFontFileName: String? = null,
+    /** Troubleshooting: how Fresco Logic adapters drive their monitors. */
+    val fresco: Fl2000Options = Fl2000Options(),
 ) {
     val target: SshTarget get() = SshTarget(host, port, username)
 

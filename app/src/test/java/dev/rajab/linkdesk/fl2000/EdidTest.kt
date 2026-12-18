@@ -68,6 +68,20 @@ class EdidTest {
     }
 
     @Test
+    fun `reads sync polarity from detailed timings with separate sync`() {
+        val edid = ByteArray(128)
+        for (i in 38 until 54) edid[i] = 0x01
+        // 1920x1080@60, 2200 x 1125 in total: +H +V, then the same as -H -V, then analog sync.
+        for ((offset, flags) in listOf(54 to 0x1E, 72 to 0x18, 90 to 0x00)) {
+            intArrayOf(0x02, 0x3A, 0x80, 0x18, 0x71, 0x38, 0x2D, 0x40).forEachIndexed { i, b -> edid[offset + i] = b.toByte() }
+            edid[offset + 17] = flags.toByte()
+        }
+        val timings = EdidModes.parse(edid).timings
+        assertEquals(listOf(SyncPolarity.POSITIVE, SyncPolarity.NEGATIVE, null), timings.map { it.polarity })
+        assertEquals(DetailedTiming(1920, 1080, 2200, 1125, 60, SyncPolarity.POSITIVE), timings[0])
+    }
+
+    @Test
     fun `checks the block checksum`() {
         val block = ByteArray(128)
         block[0] = 0x10
