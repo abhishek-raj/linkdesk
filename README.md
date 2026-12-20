@@ -131,7 +131,12 @@ explains Android's "restricted settings" step for apps not installed from Google
    **Windows** each have
    their own tabs; one is on the monitor at a time: Ctrl+N opens one, Ctrl+Alt+←/→ switch,
    Ctrl+Shift+W closes one. The phone's Browser card lists every window's tabs; tap one to
-   show it. Windows and tabs come back when the browser starts again.
+   show it. Windows and tabs come back when the browser starts again, also a tab opened just
+   before (it keeps the address it was asked to load until the page reports one).
+   A tab whose page process crashed or was ended by Android (e.g. short of memory) shows ⚠
+   in the tab strip and reopens where it was when shown, reloaded (F5, Ctrl+R) or given an
+   address; the tab shown on a monitor reopens by itself, at most once every 30 seconds so a
+   page that keeps crashing waits for Reload.
    **Right-click** opens a menu for the page, a selection, a text field, a link or an image
    (open in a new tab or window, copy, paste, save, search, back, reload, view source).
    **Zoom** with Ctrl+wheel,
@@ -146,7 +151,9 @@ explains Android's "restricted settings" step for apps not installed from Google
 10. No keyboard or mouse? **Open touchpad and keyboard** turns the phone into both, without
     the accessibility service. One finger moves the pointer (faster when it moves quickly),
     a tap clicks, a two-finger tap right-clicks, two fingers scroll, and tapping then tapping
-    again and holding drags; **Left** and **Right** buttons work too. **Keyboard** opens the
+    again and holding drags; **Left** and **Right** buttons work too. A touch Android takes
+    away, such as the system back gesture from the edge, does not click or right-click; a
+    drag in progress is let go where it is. **Keyboard** opens the
     phone's keyboard, and the extra keys row adds Esc, Tab, Ctrl, Alt, arrows, Home, End, Page
     Up/Down and, under **FN**, F1-F12. Ctrl and Alt apply to the next key; tap twice to lock
     them. **Natural scrolling** sets which way two fingers scroll. While this screen is open it
@@ -259,7 +266,8 @@ Design notes:
   pointer and tab strip, so each monitor can show its own window. Only the selected tab of each
   window shown on a monitor is active; windows on no monitor have their displays paused. Restored tabs
   open their page only when first shown, and a tab whose page process crashed or was killed
-  by Android reopens from its last saved state.
+  by Android reopens from its last saved state: the window takes the dead session out of its
+  page view first (a session reopened while still shown stays blank) and shows it again after.
 - **Security:** see [Security](#security).
 
 ## Security
@@ -320,7 +328,10 @@ folder, and cleared when the browser starts again.
 **Built-in extension.** A small extension bundled in the app
 (`app/src/main/assets/linkdesk/extension`) does what GeckoView leaves to apps: opening links
 in new tabs on middle-click and Ctrl+click, the right-click menu outside links and images,
-page zoom (`zoom.js`) and copy and paste (`clipboard.js`). Its scripts run in every page but
+page zoom (`zoom.js`) and copy and paste (`clipboard.js`, which talks to the app as the
+native app `linkdesk_clipboard`; Gecko accepts only letters, digits, `_` and `.` in that
+name). Bump `version` in its `manifest.json` whenever it changes, or Gecko keeps the old one.
+Its scripts run in every page but
 only react to the user's own clicks and keys (not events a page makes up); the app opens only
 http and https addresses they send, and pastes only on the user's own Ctrl+V or menu choice.
 Text a page copies with `navigator.clipboard.writeText` (copy buttons) is passed on only right

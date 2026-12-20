@@ -75,6 +75,15 @@ class BrowserSession(
         /** Text was copied or cut in this tab's page. */
         fun onCopied(text: String)
 
+        /** [tab]'s page process crashed or Android ended it; the tab is closed until reopened. */
+        fun onProcessGone(tab: BrowserSession)
+
+        /** [tab] is about to reopen after its process went: a page view showing it must let go of it first. */
+        fun onReopening(tab: BrowserSession)
+
+        /** [tab] reopened after its process went. */
+        fun onReopened(tab: BrowserSession)
+
         /** A page in [tab] it opened itself asked to close it (window.close()). */
         fun onCloseRequest(tab: BrowserSession)
     }
@@ -118,6 +127,7 @@ class BrowserSession(
 
             override fun onCrash(session: GeckoSession) = onProcessGone()
 
+            // Android ended the process, e.g. to free memory.
             override fun onKill(session: GeckoSession) = onProcessGone()
 
             override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) =
@@ -286,12 +296,19 @@ class BrowserSession(
     /** Loads [url] as opened from [opener]'s page, which becomes its referrer. */
     fun loadFrom(opener: BrowserSession, url: String) {
         ensureOpen()
+        requestedUrl = url
         session.load(GeckoSession.Loader().uri(url).referrer(opener.session))
     }
 
-    /** Opens the page if it is not open yet, from its saved state or address if it has one. */
+    /**
+     * Opens the page if it is not open yet, from its saved state or address if it has one. Every
+     * way of reopening a tab whose process is gone comes here (selecting, Reload, loading an
+     * address), so the host can take the dead session out of the page view first.
+     */
     fun ensureOpen() {
         if (session.isOpen || awaitingGecko) return
+        val reopening = isCrashed
+        if (reopening) host.onReopening(this)
         session.open(runtime)
         if (restorePending) {
             restorePending = false
@@ -304,16 +321,22 @@ class BrowserSession(
             }
         }
         _page.update { it.copy(crashed = false) }
+        if (reopening) host.onReopened(this)
     }
 
     /** What to save so this tab can be restored later. */
     fun toSaved(): SavedTab {
         val state = page.value
-        return SavedTab(url = state.url, title = state.title, state = latestState())
+        return SavedTab(url = state.url.ifEmpty { requestedUrl.orEmpty() }, title = state.title, state = latestState())
     }
+
+    // What was last asked to load, saved until Gecko reports where the page is, so a tab saved
+    // in between (e.g. force stopped right after opening it) is not restored blank.
+    private var requestedUrl: String? = null
 
     fun load(url: String) {
         ensureOpen()
+        requestedUrl = url
         session.loadUri(url)
     }
 
@@ -335,9 +358,10 @@ class BrowserSession(
     private fun latestState(): String? = sessionState?.toString() ?: savedState
 
     private companion object {
-        /** The native app name the extension's content script sends its messages to. */
+        // The native app names the extension's scripts talk to; Gecko accepts only letters,
+        // digits, underscores and dots in them.
         const val EXTENSION_APP = "linkdesk"
-        const val CLIPBOARD_APP = "linkdesk-clipboard"
+        const val CLIPBOARD_APP = "linkdesk_clipboard"
     }
 
     // The session is closed now; keep what is needed to reopen it where it was.
@@ -349,5 +373,12 @@ class BrowserSession(
         restorePending = true
         pendingUrl = state.url
         _page.update { it.copy(crashed = true, loading = false, fullScreen = false) }
+        host.onProcessGone(this)
     }
+
+    /** Whether the page's process is gone, until the tab is reopened. */
+    val isCrashed: Boolean get() = page.value.crashed
+
+    /** When this tab last reopened by itself after its process went (elapsed realtime), if it did. */
+    var lastAutoReopenMs: Long? = null
 }

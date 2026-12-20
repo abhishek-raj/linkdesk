@@ -58,12 +58,31 @@ happen; note the step number of anything that does not.
 
 22. Right-click a page, a link, an image and selected text: each gives a normal-width menu.
 23. Copy with a site's copy button (e.g. a GitHub code block), then **Ctrl+V** into a field: the
-    text is pasted.
+    text is pasted; it is also on the phone's clipboard. Text copied on the phone pastes into
+    a page with Ctrl+V. Logcat shows no `connectNative` type error.
 24. Paste into a code editor (github.dev) or Google Docs: the text appears.
 25. **Ctrl+wheel** to zoom, go to another page and back: the zoom is kept.
 26. Download a file: it is listed on the phone and opens from there. Upload a file on a site:
     the phone's file picker opens.
 27. Optional: "Sign in with Google" on a site: the popup closes by itself when done.
+28. Crashed tab: open a page, then a second tab with `about:crashcontent` (Gecko's test page
+    that crashes its page process). The tab reopens by itself once; if it crashes again within
+    30 seconds it stays ⚠ with a blank page. Reload (toolbar, F5 or Ctrl+R) then reopens it, as
+    selecting another tab and back does; so do typing an address, Alt+Home, or closing another
+    tab beside it. Back goes to the earlier page. A window on no monitor whose tab crashed
+    reopens it when put on a monitor; tabs Android ended in the background (many heavy tabs)
+    show ⚠ and reopen when selected.
+29. Ctrl+T, type an address and press Enter, then force stop LinkDesk within a second and
+    reopen it: the new tab comes back with that address, not blank.
+
+## Touchpad screen
+
+30. **Open touchpad and keyboard**. Swipe in from the phone's left or right edge
+    across the touchpad (the back gesture), short and quick like a tap: no click on the monitor.
+    Tap, then tap again and hold to drag; while dragging, do the back gesture: the drag is let
+    go, with no extra click. Normal taps, two-finger taps and drags still work.
+31. Hold **Left** or a key such as an arrow and do the back gesture: the button or key is
+    released (nothing stays held).
 
 ## Needs more hardware
 

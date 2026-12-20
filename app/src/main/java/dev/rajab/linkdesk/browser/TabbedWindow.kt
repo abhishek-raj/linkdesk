@@ -1,6 +1,9 @@
 package dev.rajab.linkdesk.browser
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import dev.rajab.linkdesk.display.FrameSink
 import dev.rajab.linkdesk.display.FrameSize
 import dev.rajab.linkdesk.display.SwitchableSink
@@ -88,6 +91,8 @@ class TabbedWindow(
     // Whether this window is on the monitor and someone can see it.
     private var shown = false
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     init {
         view.show()
         restored?.tabs?.forEach { addTab(BrowserSession(runtime, this, it), select = false) }
@@ -106,8 +111,12 @@ class TabbedWindow(
         output.target = sink
     }
 
+    /** Called on every desk pass, so only a change from hidden to shown recovers a crashed page. */
     fun setShown(isShown: Boolean) {
+        val wasShown = shown
         shown = isShown
+        // A page whose process went while out of sight comes back when seen.
+        if (isShown && !wasShown) selectedTab?.takeIf { it.isCrashed }?.ensureOpen()
         applyActivity()
     }
 
@@ -252,10 +261,32 @@ class TabbedWindow(
         if (tabList.indexOf(tab) >= 0) closeTab(tab)
     }
 
+    override fun onProcessGone(tab: BrowserSession) {
+        val now = SystemClock.elapsedRealtime()
+        val onScreen = shown && tab === tabList.selected
+        if (!CrashRecovery.shouldReopen(onScreen, tab.lastAutoReopenMs, now)) return
+        tab.lastAutoReopenMs = now
+        // Once GeckoView is done with the closed session.
+        mainHandler.post { if (tab === tabList.selected && tab.isCrashed) tab.ensureOpen() }
+    }
+
+    // The page view lets go of the dead session first, as switching tabs does: a session reopened
+    // while still in the view stays blank.
+    override fun onReopening(tab: BrowserSession) {
+        if (view.isShowing(tab)) view.showTab(null)
+    }
+
+    override fun onReopened(tab: BrowserSession) {
+        if (tab !== tabList.selected) return
+        view.showTab(tab)
+        applyActivity()
+    }
+
     /** The built-in extension was installed: every tab takes its requests. */
     fun attach(extension: WebExtension) = tabList.tabs.forEach { it.attach(extension) }
 
     override fun close() {
+        mainHandler.removeCallbacksAndMessages(null)
         view.dismiss()
         tabList.tabs.forEach(BrowserSession::close)
         screen.close()

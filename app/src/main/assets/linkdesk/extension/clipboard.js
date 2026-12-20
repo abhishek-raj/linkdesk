@@ -7,7 +7,7 @@
   // own paste would find it empty. Instead this tells LinkDesk what was copied or cut here, and
   // pastes the text LinkDesk sends into the focused field of whichever frame has focus.
 
-  const port = browser.runtime.connectNative("linkdesk-clipboard");
+  const port = browser.runtime.connectNative("linkdesk_clipboard");
 
   function selectedText() {
     const active = document.activeElement;

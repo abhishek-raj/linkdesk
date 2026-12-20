@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
@@ -165,6 +166,12 @@ private fun Touchpad(touchpad: TouchpadGestures, status: String, modifier: Modif
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
+                        // A touch taken away, e.g. by the system back gesture, neither clicks nor ends a drag.
+                        if (event.changes.any { it.isCancel() }) {
+                            touchpad.onCancel(event.changes.first().uptimeMillis)
+                            event.changes.forEach { it.consume() }
+                            continue
+                        }
                         for (change in event.changes) {
                             val x = change.position.x / density
                             val y = change.position.y / density
@@ -196,6 +203,14 @@ private fun Touchpad(touchpad: TouchpadGestures, status: String, modifier: Modif
     }
 }
 
+/**
+ * Whether this lift is really a cancel, e.g. a system back gesture taking the touch: Compose
+ * reports a cancel as a lift that arrives already consumed.
+ */
+internal fun PointerInputChange.isCancel() = !pressed && previousPressed && isConsumed
+
+// The mouse buttons and keys below act on the press; a cancelled press still releases what it
+// pressed (waitForUpOrCancellation returns null then), so nothing stays held.
 @Composable
 private fun MouseButton(label: String, button: Int, touchpad: TouchpadGestures, modifier: Modifier) {
     var pressed by remember { mutableStateOf(false) }
