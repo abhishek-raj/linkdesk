@@ -14,8 +14,12 @@ import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -34,6 +38,9 @@ import kotlinx.coroutines.launch
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.Image
+import org.mozilla.geckoview.WebExtension
+import java.util.WeakHashMap
 
 /**
  * A browser window as shown on the monitor: the tab strip and toolbar, a find bar, the selected
@@ -65,6 +72,17 @@ class BrowserWindow(
     private lateinit var downloadBar: TextView
     private lateinit var contextMenu: ContextMenu
     private val hideDownloadBar = Runnable { if (::downloadBar.isInitialized) downloadBar.visibility = View.GONE }
+
+    // Extensions' toolbar buttons (and the overflow menu's), and the popup of one of them.
+    private lateinit var extensionBar: LinearLayout
+    private var extensionButtons: List<ExtensionButton> = emptyList()
+    private val extensionIcons = WeakHashMap<Image, Bitmap>()
+    private var extensionsJob: Job? = null
+    private lateinit var popupLayer: FrameLayout
+    private lateinit var popupView: GeckoView
+    private var popup: GeckoSession? = null
+
+    val isPopupShowing: Boolean get() = popup != null
 
     // Where the page's dialogs are shown, above the page.
     private lateinit var dialogLayer: FrameLayout
@@ -142,6 +160,10 @@ class BrowserWindow(
         zoomLabel = zoomButton("100%") { tab?.resetZoom() }.apply { minWidth = ZOOM_LABEL_WIDTH_PX }
         val zoomOut = zoomButton("−") { tab?.zoomStep(-1) }
         val zoomIn = zoomButton("+") { tab?.zoomStep(1) }
+        extensionBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -153,6 +175,7 @@ class BrowserWindow(
             addView(zoomOut, LinearLayout.LayoutParams(BrowserStyle.BUTTON_SIZE_PX, LinearLayout.LayoutParams.MATCH_PARENT))
             addView(zoomLabel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT))
             addView(zoomIn, LinearLayout.LayoutParams(BrowserStyle.BUTTON_SIZE_PX, LinearLayout.LayoutParams.MATCH_PARENT))
+            addView(extensionBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT))
         }
         downloadBar = TextView(context).apply {
             setBackgroundColor(BrowserStyle.BAR_COLOR)
@@ -197,10 +220,25 @@ class BrowserWindow(
         }
         val menuLayer = FrameLayout(context)
         contextMenu = ContextMenu(context, menuLayer, onClosed = ::focusPage)
+        // A texture rather than a surface, so it shows above the page, which is a surface.
+        popupView = GeckoView(context).apply {
+            setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+            isFocusable = true
+            isFocusableInTouchMode = true
+            background = GradientDrawable().apply { setColor(BrowserStyle.BAR_COLOR) }
+            elevation = POPUP_ELEVATION_PX
+        }
+        popupLayer = FrameLayout(context).apply {
+            visibility = View.GONE
+            // A click beside the popup closes it, as on desktop browsers.
+            setOnClickListener { closeExtensionPopup() }
+            addView(popupView, FrameLayout.LayoutParams(POPUP_WIDTH_PX, POPUP_HEIGHT_PX, Gravity.TOP or Gravity.END))
+        }
         setContentView(
             FrameLayout(context).apply {
                 addView(column)
                 addView(menuLayer)
+                addView(popupLayer)
                 addView(dialogLayer)
             },
         )
@@ -256,6 +294,8 @@ class BrowserWindow(
     }
 
     override fun onStop() {
+        closeExtensionPopup()
+        extensionsJob = null
         scope?.cancel()
         scope = null
         tabJob = null
@@ -284,10 +324,158 @@ class BrowserWindow(
 
     fun isShowing(tab: BrowserSession): Boolean = this.tab === tab
 
+    /**
+     * Shows an extension's [session] (uBlock Origin's popup) under the toolbar's right end, above
+     * the page, until a click beside it, Esc, or the popup closes itself.
+     */
+    fun showExtensionPopup(session: GeckoSession): Boolean {
+        if (!::popupView.isInitialized) return false
+        closeExtensionPopup()
+        if (::contextMenu.isInitialized) contextMenu.close()
+        popup = session
+        val top = if (toolbar.visibility == View.VISIBLE) toolbar.height else 0
+        val room = (window?.decorView?.height ?: 0) - top - POPUP_MARGIN_PX
+        popupView.layoutParams = (popupView.layoutParams as FrameLayout.LayoutParams).apply {
+            topMargin = top
+            height = if (room > 0) minOf(POPUP_HEIGHT_PX, room) else POPUP_HEIGHT_PX
+        }
+        popupView.setSession(session)
+        popupLayer.visibility = View.VISIBLE
+        popupView.requestFocus()
+        return true
+    }
+
+    fun closeExtensionPopup() {
+        val session = popup ?: return
+        popup = null
+        popupView.releaseSession()
+        popupLayer.visibility = View.GONE
+        owner.extensions.onPopupClosed(session)
+        focusPage()
+    }
+
+    /** Asks about an extension's permissions over this window's page. */
+    fun askExtension(request: Extensions.PermissionRequest): GeckoResult<Boolean> =
+        if (::prompts.isInitialized) prompts.askExtension(request) else GeckoResult.fromValue(false)
+
+    /** Answers all dialogs as cancelled, before the window closes. */
+    fun cancelDialogs() {
+        if (::prompts.isInitialized) prompts.cancelAll()
+    }
+
+    fun showExtensionInstallFailed(name: String?, code: Int) {
+        if (::prompts.isInitialized) prompts.showExtensionInstallFailed(name, code)
+    }
+
+    /** A toolbar button of extension [id]: its own ([page] false) or its address-bar one, as set for the tab shown. */
+    private data class ExtensionButton(val id: String, val name: String, val action: WebExtension.Action, val page: Boolean, val icon: Bitmap?)
+
+    private fun extensionButtonsFor(state: Extensions.State, tabActions: Map<String, TabActions>): List<ExtensionButton> =
+        state.installed.filter { it.enabled }.flatMap { extension ->
+            val forTab = tabActions[extension.id]
+            val browser = merged(forTab?.browser, extension.browserAction)
+            // Address-bar buttons show only where the extension shows them.
+            val page = merged(forTab?.page, extension.pageAction)?.takeIf { it.enabled == true }
+            listOfNotNull(
+                browser?.let { ExtensionButton(extension.id, extension.name, it, page = false, icon = extension.icon) },
+                page?.let { ExtensionButton(extension.id, extension.name, it, page = true, icon = extension.icon) },
+            )
+        }
+
+    private fun merged(forTab: WebExtension.Action?, default: WebExtension.Action?): WebExtension.Action? =
+        if (forTab != null && default != null) forTab.withDefault(default) else forTab ?: default
+
+    private fun showExtensionButtons(buttons: List<ExtensionButton>) {
+        if (!::extensionBar.isInitialized) return
+        extensionButtons = buttons
+        extensionBar.removeAllViews()
+        val (visible, overflow) = ExtensionToolbar.split(buttons.size)
+        val size = LinearLayout.LayoutParams(BrowserStyle.BUTTON_SIZE_PX + 4, LinearLayout.LayoutParams.MATCH_PARENT)
+        buttons.take(visible).forEach { extensionBar.addView(extensionButtonView(it), LinearLayout.LayoutParams(size)) }
+        if (overflow) {
+            val more = iconButton(context, R.drawable.ic_browser_extensions) {}
+            more.tooltipText = context.getString(R.string.ext_more)
+            more.contentDescription = context.getString(R.string.ext_more)
+            more.setOnClickListener { showExtensionMenu(more, extensionButtons.drop(visible)) }
+            extensionBar.addView(more, LinearLayout.LayoutParams(size))
+        }
+    }
+
+    private fun extensionButtonView(button: ExtensionButton): View {
+        val action = button.action
+        val icon = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        setExtensionIcon(icon, action.icon, button.icon)
+        val badge = TextView(context).apply {
+            setTextColor(action.badgeTextColor ?: Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, BADGE_TEXT_PX)
+            background = GradientDrawable().apply {
+                cornerRadius = BADGE_TEXT_PX
+                setColor(action.badgeBackgroundColor ?: BADGE_COLOR)
+            }
+            setPadding(3, 0, 3, 0)
+            isSingleLine = true
+            text = action.badgeText.orEmpty()
+            visibility = if (action.badgeText.isNullOrBlank()) View.GONE else View.VISIBLE
+        }
+        return FrameLayout(context).apply {
+            val ripple = TypedValue()
+            context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true)
+            setBackgroundResource(ripple.resourceId)
+            addView(icon, FrameLayout.LayoutParams(EXTENSION_ICON_PX, EXTENSION_ICON_PX, Gravity.CENTER))
+            addView(
+                badge,
+                FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END),
+            )
+            val title = action.title?.takeIf { it.isNotBlank() } ?: button.name
+            tooltipText = title
+            contentDescription = title
+            isFocusable = false
+            // Greyed out where the extension turned its button off for this page.
+            isEnabled = action.enabled != false
+            alpha = if (isEnabled) 1f else DISABLED_ALPHA
+            setOnClickListener { owner.clickExtension(button.id, action) }
+        }
+    }
+
+    private fun setExtensionIcon(view: ImageView, image: Image?, fallback: Bitmap?) {
+        if (image == null) {
+            view.setImageBitmap(fallback)
+            return
+        }
+        extensionIcons[image]?.let {
+            view.setImageBitmap(it)
+            return
+        }
+        view.setImageBitmap(fallback)
+        image.getBitmap(EXTENSION_ICON_BITMAP_PX).accept(
+            { bitmap ->
+                if (bitmap == null) return@accept
+                extensionIcons[image] = bitmap
+                view.setImageBitmap(bitmap)
+            },
+            { },
+        )
+    }
+
+    /** The overflow menu: the extensions without room on the toolbar, under its button. */
+    private fun showExtensionMenu(anchor: View, buttons: List<ExtensionButton>) {
+        if (!::contextMenu.isInitialized || buttons.isEmpty()) return
+        closeExtensionPopup()
+        val items = buttons.map { button ->
+            val title = button.action.title?.takeIf { it.isNotBlank() } ?: button.name
+            val badge = button.action.badgeText?.takeIf { it.isNotBlank() }?.let { "  ($it)" }.orEmpty()
+            ContextMenu.Item(title + badge, enabled = button.action.enabled != false) { owner.clickExtension(button.id, button.action) }
+        }
+        val at = IntArray(2)
+        anchor.getLocationInWindow(at)
+        contextMenu.show(items, at[0].toFloat(), (at[1] + anchor.height).toFloat())
+    }
+
     /** Shows [newTab]'s page, or none. */
     fun showTab(newTab: BrowserSession?) {
         if (newTab === tab) return
         if (::contextMenu.isInitialized) contextMenu.close()
+        closeExtensionPopup()
         findBar.close()
         tab = newTab
         findBar.finder = newTab?.session?.finder
@@ -302,6 +490,14 @@ class BrowserWindow(
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // An open dialog or menu takes the keyboard; shortcuts and the page wait until it closes.
         if (::contextMenu.isInitialized && contextMenu.isShowing) return contextMenu.onKey(event)
+        // The popup takes the keyboard; Esc closes it.
+        if (popup != null) {
+            if (event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                if (event.action == KeyEvent.ACTION_UP) closeExtensionPopup()
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
         if (::prompts.isInitialized) {
             if (prompts.swallowsRelease(event)) return true
             if (prompts.isShowing) return prompts.onKey(event) || super.dispatchKeyEvent(event)
@@ -344,6 +540,12 @@ class BrowserWindow(
 
     private fun observeTab() {
         tabJob?.cancel()
+        extensionsJob?.cancel()
+        extensionsJob = scope?.launch {
+            combine(owner.extensions.state, tab?.extensionActions ?: flowOf(emptyMap())) { state, tabActions ->
+                extensionButtonsFor(state, tabActions)
+            }.distinctUntilChanged().collect(::showExtensionButtons)
+        }
         val shown = tab ?: return
         tabJob = scope?.launch {
             shown.page.collect { state ->
@@ -574,6 +776,15 @@ class BrowserWindow(
         const val DOWNLOAD_BAR_SHOWN_MS = 6000L
         const val SEARCH_LABEL_CHARS = 24
         const val ZOOM_LABEL_WIDTH_PX = 56
+        const val EXTENSION_ICON_PX = 22
+        const val EXTENSION_ICON_BITMAP_PX = 44
+        const val DISABLED_ALPHA = 0.4f
+        const val BADGE_TEXT_PX = 10f
+        val BADGE_COLOR = Color.rgb(0x80, 0x00, 0x00)
+        const val POPUP_WIDTH_PX = 380
+        const val POPUP_HEIGHT_PX = 560
+        const val POPUP_ELEVATION_PX = 12f
+        const val POPUP_MARGIN_PX = 8
         val ZOOM_IN_KEYS = setOf(KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_NUMPAD_ADD)
         val ZOOM_OUT_KEYS = setOf(KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT)
     }

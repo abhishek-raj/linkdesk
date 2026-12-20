@@ -7,6 +7,7 @@ import dev.rajab.linkdesk.AppContainer
 import dev.rajab.linkdesk.browser.BrowserSession
 import dev.rajab.linkdesk.browser.BrowserWindows
 import dev.rajab.linkdesk.browser.Download
+import dev.rajab.linkdesk.browser.Extensions
 import dev.rajab.linkdesk.desk.DeskItem
 import dev.rajab.linkdesk.desk.DeskState
 import dev.rajab.linkdesk.diagnostics.DiagnosticsReport
@@ -55,6 +56,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.Eagerly, container.monitorSettings.settings.value.modes)
     val browserSession: StateFlow<BrowserSession?> = container.browser.selectedTab
     val browserWindows: StateFlow<BrowserWindows> = container.browser.windowsState
+
+    /** The browser's extensions, uBlock Origin among them. */
+    val extensions: Extensions get() = container.browser.extensions
     val displayLinkState: StateFlow<DisplayLinkState> = container.displayLink.state
     val displaySize: StateFlow<FrameSize?> = container.displayLink.activeSize
     val displayLinkEnabled: StateFlow<Boolean> = container.displayLink.enabled

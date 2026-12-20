@@ -98,6 +98,44 @@ happen; note the step number of anything that does not.
 33. Hold **Left** or a key such as an arrow and do the back gesture: the button or key is
     released (nothing stays held).
 
+## Extensions
+
+34. First start (or after clearing the app's data), with the internet on: within a few
+    seconds the phone's **Extensions** card lists uBlock Origin 1.77.4, and its button
+    appears at the right of every window's address bar. No permission question is shown for it.
+35. https://d3ward.github.io/toolz/adblock (or https://adblock-tester.com) scores high; the
+    uBlock Origin button's badge counts what was blocked on the page, per tab.
+36. With a browser window on each monitor: the button on monitor 2 opens uBlock Origin's popup
+    under it on monitor 2, for the page shown there (its address and count), not monitor 1's;
+    then the one on monitor 1 for monitor 1's page. The power button turns blocking off for
+    that site, the gear opens the dashboard in a new tab in that window. Esc, a click beside
+    the popup, or the button again closes it.
+37. Phone **Extensions** card → **Get extensions**: addons.mozilla.org opens in a new tab in the
+    focused window (with no browser open, the browser opens on the focused monitor first).
+    https://addons.mozilla.org/firefox/addon/darkreader/ → "Add to Firefox": a dialog "Add
+    Dark Reader?" with its icon and permissions (all websites, ...) in that window. Enter
+    cancels it; Add is greyed for a second, then adds it. Its button appears in every window;
+    its popup turns pages dark.
+38. Add an extension whose button has no popup but which has an options page (many "search by
+    image" or "open in ..." extensions): clicking its button runs its action on that window's
+    page (no popup); the card's **Options** opens its options page in a tab in the focused window.
+39. With four or more extensions with buttons: two show, then a puzzle-piece button whose menu
+    lists the rest (with badges); choosing one opens its popup.
+40. **Extensions** card: switch one off (its button goes, its effect stops after a reload) and
+    on again (settings kept); Remove asks first, then removes it. Remove uBlock Origin, force
+    stop and reopen: it is not installed again (add it from addons.mozilla.org to get it back).
+41. **Check for updates** says all are up to date (or how many were updated).
+42. A link to a file that is not an extension, or an unsigned .xpi: the unsigned one shows
+    "Could not add … Only extensions signed by Mozilla …" once (not twice); other files
+    download as before. An .xpi link over plain http is refused ("only from secure (https)
+    addresses"). After removing uBlock Origin, its "Add to Firefox" on addons.mozilla.org asks
+    like any other extension.
+43. Start adding an extension and, while its question shows, close that window (Ctrl+Shift+W
+    with another window open): nothing hangs; adding it again asks again.
+44. Force stop and reopen: extensions are still there and as switched, nothing asks again.
+45. The built-in extension still works: middle-click / Ctrl+click a link opens a new tab;
+    Ctrl+plus zooms; right-click on the page shows the menu; Ctrl+C/V in a page.
+
 ## Needs more hardware
 
 - Two adapters at once (e.g. the dock and a single adapter): all monitors come on; unplugging

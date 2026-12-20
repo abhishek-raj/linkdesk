@@ -189,6 +189,9 @@ fun MainScreen(
                     onChange = viewModel::setSeveralVideos,
                 )
             }
+            SectionCard(stringResource(R.string.settings_extensions)) {
+                ExtensionsSection(viewModel.extensions, onBrowserNeeded = { viewModel.selectSource(ContentSource.BROWSER) })
+            }
             SectionCard(stringResource(R.string.terminal_title)) {
                 SessionStatus(session)
                 TextSizeControl(

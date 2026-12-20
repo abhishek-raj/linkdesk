@@ -32,6 +32,9 @@ data class PageState(
     val zoom: Float = 1f,
 )
 
+/** What an extension set its toolbar ([browser]) and address-bar ([page]) buttons to for one tab only. */
+data class TabActions(val browser: WebExtension.Action? = null, val page: WebExtension.Action? = null)
+
 /**
  * One tab: a web page in desktop mode, with a desktop user agent and a page width taken from the
  * window rather than a phone's. [BrowserWindow] shows the selected tab of its window.
@@ -205,6 +208,45 @@ class BrowserSession(
 
     val isOpen: Boolean get() = session.isOpen
 
+    private val _extensionActions = MutableStateFlow<Map<String, TabActions>>(emptyMap())
+
+    /** Extensions' buttons as set for this tab (e.g. a count of what was blocked), by extension ID. */
+    val extensionActions: StateFlow<Map<String, TabActions>> = _extensionActions.asStateFlow()
+
+    /** Follows [extension]'s toolbar buttons for this tab. */
+    fun attachExtension(extension: WebExtension) {
+        val id = extension.id
+        session.webExtensionController.setActionDelegate(
+            extension,
+            object : WebExtension.ActionDelegate {
+                override fun onBrowserAction(extension: WebExtension, session: GeckoSession?, action: WebExtension.Action) =
+                    _extensionActions.update { it + (id to (it[id] ?: TabActions()).copy(browser = action)) }
+
+                override fun onPageAction(extension: WebExtension, session: GeckoSession?, action: WebExtension.Action) =
+                    _extensionActions.update { it + (id to (it[id] ?: TabActions()).copy(page = action)) }
+            },
+        )
+    }
+
+    /** [extension] was removed or turned off. */
+    fun detachExtension(extension: WebExtension) {
+        session.webExtensionController.setActionDelegate(extension, null)
+        _extensionActions.update { it - extension.id }
+    }
+
+    // What extensions were last told about this tab being the one they act on, while it is open.
+    private var activeForExtensions: Boolean? = null
+
+    /**
+     * Tells extensions whether this is the tab they act on (the selected tab of the focused
+     * window), only when that changes: it is set on every pass over the windows.
+     */
+    fun setActiveForExtensions(active: Boolean) {
+        if (!session.isOpen || activeForExtensions == active) return
+        activeForExtensions = active
+        runtime.webExtensionController.setTabActive(session, active)
+    }
+
     /** Takes requests from LinkDesk's built-in extension in this tab's pages (see assets/linkdesk/extension). */
     fun attach(extension: WebExtension) {
         session.webExtensionController.setMessageDelegate(
@@ -329,6 +371,7 @@ class BrowserSession(
         val reopening = isCrashed
         if (reopening) host.onReopening(this)
         session.open(runtime)
+        activeForExtensions = null
         if (restorePending) {
             restorePending = false
             val state = savedState?.let(GeckoSession.SessionState::fromString)
@@ -389,6 +432,7 @@ class BrowserSession(
         awaitingGecko = false
         savedState = latestState()
         sessionState = null
+        activeForExtensions = null
         restorePending = true
         pendingUrl = state.url
         _page.update { it.copy(crashed = true, loading = false, fullScreen = false) }

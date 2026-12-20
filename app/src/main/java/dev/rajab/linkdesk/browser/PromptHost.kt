@@ -15,6 +15,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -27,6 +28,7 @@ import org.mozilla.geckoview.GeckoSession.PromptDelegate
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.BasePrompt
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.ChoicePrompt
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
+import org.mozilla.geckoview.WebExtension
 
 /**
  * Shows the page's dialogs (alerts, confirmations, text prompts, sign-in requests, "leave this
@@ -46,7 +48,8 @@ internal class PromptHost(
 ) : PromptDelegate {
     /** A dialog, shown or waiting, answered with an [R]: a page prompt's response, or a permission. */
     private class Shown<R>(
-        val session: GeckoSession,
+        /** The page that asked, or null for the browser's own questions (extensions). */
+        val session: GeckoSession?,
         /** Whether it no longer needs an answer, e.g. the page withdrew it. */
         val isComplete: () -> Boolean,
         val result: GeckoResult<R>,
@@ -352,6 +355,121 @@ internal class PromptHost(
     }
 
     /**
+     * Asks whether an extension may be added, updated or given more permissions, listing what it
+     * asks for. It may come at any moment, e.g. an update: Enter cancels, and the button that
+     * allows takes clicks only after a moment, as for DRM.
+     */
+    fun askExtension(request: Extensions.PermissionRequest): GeckoResult<Boolean> {
+        val result = GeckoResult<Boolean>()
+        var answered = false
+        result.accept { answered = true }
+        val entry = Shown(null, { answered }, result, cancel = { false })
+        val lines = request.lines.map(::permissionText)
+        val (title, message, buttons) = when (request.kind) {
+            Extensions.PermissionRequest.Kind.INSTALL -> Triple(
+                context.getString(R.string.ext_install_title, request.name),
+                context.getString(if (lines.isEmpty()) R.string.ext_install_no_permissions else R.string.ext_install_message),
+                R.string.ext_add to R.string.ext_cancel,
+            )
+            Extensions.PermissionRequest.Kind.UPDATE -> Triple(
+                context.getString(R.string.ext_update_title, request.name),
+                context.getString(R.string.ext_update_message),
+                R.string.ext_update to R.string.ext_cancel,
+            )
+            Extensions.PermissionRequest.Kind.OPTIONAL -> Triple(
+                context.getString(R.string.ext_optional_title, request.name),
+                context.getString(R.string.ext_optional_message),
+                R.string.ext_allow to R.string.ext_deny,
+            )
+        }
+        enqueue(entry, dismissOnOutsideClick = false) { shownEntry, done ->
+            card(title, message) {
+                request.icon?.let { image ->
+                    val icon = ImageView(context)
+                    addView(icon, 0, LinearLayout.LayoutParams(EXTENSION_ICON_PX, EXTENSION_ICON_PX).apply { bottomMargin = ROW_PADDING_PX })
+                    image.getBitmap(EXTENSION_ICON_PX).accept({ bitmap -> icon.setImageBitmap(bitmap) }, { })
+                }
+                for (line in lines) {
+                    addView(
+                        TextView(context).apply {
+                            text = context.getString(R.string.ext_permission_line, line)
+                            setTextColor(Color.WHITE)
+                            setTextSize(TypedValue.COMPLEX_UNIT_PX, BrowserStyle.TEXT_PX)
+                            setPadding(0, 0, 0, ROW_PADDING_PX / 2)
+                        },
+                    )
+                }
+                addButtons(
+                    shownEntry,
+                    done,
+                    positive = context.getString(buttons.first) to { true },
+                    negative = context.getString(buttons.second) to { false },
+                    enterIsNegative = true,
+                    positiveDelayMs = PERMISSION_ALLOW_DELAY_MS,
+                )
+            }
+        }
+        return result
+    }
+
+    /** Tells that an extension ([name], if known) could not be added, and why ([code], an InstallException code). */
+    fun showExtensionInstallFailed(name: String?, code: Int) {
+        val result = GeckoResult<Boolean>()
+        var answered = false
+        result.accept { answered = true }
+        val entry = Shown(null, { answered }, result, cancel = { false })
+        val title = if (name.isNullOrBlank()) context.getString(R.string.ext_failed_title_unknown) else context.getString(R.string.ext_failed_title, name)
+        val message = when (code) {
+            WebExtension.InstallException.ErrorCodes.ERROR_SIGNEDSTATE_REQUIRED -> context.getString(R.string.ext_failed_unsigned)
+            Extensions.ERROR_INSECURE -> context.getString(R.string.ext_failed_insecure)
+            WebExtension.InstallException.ErrorCodes.ERROR_INCOMPATIBLE,
+            WebExtension.InstallException.ErrorCodes.ERROR_UNSUPPORTED_ADDON_TYPE,
+            -> context.getString(R.string.ext_failed_incompatible)
+            WebExtension.InstallException.ErrorCodes.ERROR_NETWORK_FAILURE -> context.getString(R.string.ext_failed_network)
+            WebExtension.InstallException.ErrorCodes.ERROR_CORRUPT_FILE,
+            WebExtension.InstallException.ErrorCodes.ERROR_INCORRECT_HASH,
+            WebExtension.InstallException.ErrorCodes.ERROR_UNEXPECTED_ADDON_TYPE,
+            -> context.getString(R.string.ext_failed_corrupt)
+            WebExtension.InstallException.ErrorCodes.ERROR_BLOCKLISTED,
+            WebExtension.InstallException.ErrorCodes.ERROR_SOFT_BLOCKED,
+            -> context.getString(R.string.ext_failed_blocked)
+            else -> context.getString(R.string.ext_failed_other, code)
+        }
+        enqueue(entry, dismissOnOutsideClick = true) { shownEntry, done ->
+            card(title, message) {
+                addButtons(shownEntry, done, positive = context.getString(R.string.dialog_ok) to { true })
+            }
+        }
+    }
+
+    private fun permissionText(line: PermissionLine): String = when (line) {
+        PermissionLine.AllSites -> context.getString(R.string.ext_perm_all_sites)
+        is PermissionLine.Site -> context.getString(R.string.ext_perm_site, line.host)
+        is PermissionLine.Domain -> context.getString(R.string.ext_perm_domain, line.domain)
+        is PermissionLine.OtherSites -> context.getString(R.string.ext_perm_other_sites, line.count)
+        is PermissionLine.Api -> context.getString(line.message)
+        is PermissionLine.Other -> context.getString(R.string.ext_perm_other, line.permission)
+        is PermissionLine.DataCollection ->
+            if (line.kinds.isEmpty()) context.getString(R.string.ext_data_none) else context.getString(R.string.ext_data_collected, line.kinds.joinToString(", "))
+    }
+
+    /**
+     * Answers every dialog, shown or waiting, as Esc would, and clears them, e.g. when the window
+     * closes: GeckoView, an extension install or an update check would otherwise wait for ever.
+     */
+    fun cancelAll() {
+        val entries = listOfNotNull(shown) + waiting.map { it.first }
+        waiting.clear()
+        shown = null
+        permissionQuestions.clear()
+        layer.removeAllViews()
+        layer.visibility = View.GONE
+        for (entry in entries) {
+            if (!entry.isComplete()) entry.cancelAnswer()()
+        }
+    }
+
+    /**
      * Withdraws [session]'s permission questions (answered "Not now"): all of them if [url] is
      * null (its tab is closing), else those for another site than [url]'s.
      */
@@ -382,7 +500,7 @@ internal class PromptHost(
 
     private fun present(entry: Shown<*>, content: () -> View) {
         shown = entry
-        onShowing(entry.session)
+        entry.session?.let(onShowing)
         layer.removeAllViews()
         layer.setBackgroundColor(SCRIM_COLOR)
         // The scrim takes clicks, so the page behind the dialog cannot be used meanwhile.
@@ -529,6 +647,7 @@ internal class PromptHost(
 
     private companion object {
         const val PERMISSION_ALLOW_DELAY_MS = 1_000L
+        const val EXTENSION_ICON_PX = 32
         const val CARD_WIDTH_PX = 480
         const val LIST_WIDTH_PX = 400
         const val CARD_PADDING_PX = 20

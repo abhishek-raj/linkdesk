@@ -12,6 +12,7 @@ import dev.rajab.linkdesk.screen.WindowInput
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.WebExtension
@@ -55,6 +56,12 @@ class TabbedWindow(
         /** LinkDesk's built-in extension, once installed. */
         val extension: WebExtension?
 
+        /** The extensions from addons.mozilla.org, uBlock Origin among them. */
+        val extensions: Extensions
+
+        /** One of [window]'s extension buttons was clicked: its tab becomes the one extensions act on. */
+        fun onExtensionButton(window: TabbedWindow)
+
         val downloads: BrowserDownloads
         val clipboard: BrowserClipboard
 
@@ -91,6 +98,9 @@ class TabbedWindow(
     // Whether this window is on the monitor and someone can see it.
     private var shown = false
 
+    // Whether extensions act on this window's selected tab: it is the focused window, or was last.
+    private var extensionFocus = false
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     init {
@@ -117,6 +127,15 @@ class TabbedWindow(
         shown = isShown
         // A page whose process went while out of sight comes back when seen.
         if (isShown && !wasShown) selectedTab?.takeIf { it.isCrashed }?.ensureOpen()
+        // An extension popup left on a window nobody sees would only swallow the next click.
+        if (!isShown && wasShown) view.closeExtensionPopup()
+        applyActivity()
+    }
+
+    /** Makes this window's selected tab the one extensions act on (e.g. uBlock Origin's popup shows its page), or not. */
+    fun setExtensionFocus(focused: Boolean) {
+        if (focused == extensionFocus) return
+        extensionFocus = focused
         applyActivity()
     }
 
@@ -224,7 +243,19 @@ class TabbedWindow(
         addTab(tab, opener = opener, select = true)
         applySelection()
         controller.onChanged()
+        activateWhenOpen(tab)
         return tab
+    }
+
+    // GeckoView opens a session a page asked for only after it is returned; until then the
+    // tab is skipped when tabs are marked active, so extensions would keep the opener as theirs.
+    private fun activateWhenOpen(tab: BrowserSession, attempts: Int = OPEN_CHECKS) {
+        mainHandler.postDelayed({
+            when {
+                tab.isOpen -> if (tab === tabList.selected) applyActivity()
+                attempts > 1 && tab in tabList.tabs -> activateWhenOpen(tab, attempts - 1)
+            }
+        }, OPEN_CHECK_MS)
     }
 
     override fun onChanged(tab: BrowserSession) {
@@ -249,7 +280,16 @@ class TabbedWindow(
         if (tab === tabList.selected) view.showContextMenu(tab, element = null, selection = selection, editable = editable)
     }
 
-    override fun onDownload(response: WebResponse) = controller.downloads.save(response)
+    override fun onDownload(response: WebResponse) {
+        val type = response.headers.entries.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }?.value
+        if (ExtensionFiles.isExtension(type, response.uri)) {
+            // "Add to Firefox", or a link to an extension: offered for installing, not saved.
+            runCatching { response.body?.close() }
+            controller.extensions.install(response.uri)
+        } else {
+            controller.downloads.save(response)
+        }
+    }
 
     override fun zoomFor(site: String): Float = controller.zoomFor(site)
 
@@ -290,8 +330,45 @@ class TabbedWindow(
     /** The built-in extension was installed: every tab takes its requests. */
     fun attach(extension: WebExtension) = tabList.tabs.forEach { it.attach(extension) }
 
+    /** An extension is installed and on: every tab follows its toolbar buttons. */
+    fun attachExtension(extension: WebExtension) = tabList.tabs.forEach { it.attachExtension(extension) }
+
+    fun detachExtension(extension: WebExtension) = tabList.tabs.forEach { it.detachExtension(extension) }
+
+    val extensions: Extensions get() = controller.extensions
+
+    /** One of this window's extension buttons: extensions act on its tab, and its popup opens here. */
+    fun clickExtension(id: String, action: WebExtension.Action) {
+        controller.onExtensionButton(this)
+        controller.extensions.click(id, action)
+    }
+
+    /** Asks about an extension's permissions in this window. */
+    fun askExtension(request: Extensions.PermissionRequest): GeckoResult<Boolean> = view.askExtension(request)
+
+    fun showExtensionInstallFailed(name: String?, code: Int) = view.showExtensionInstallFailed(name, code)
+
+    /** A tab for an extension to open: a new, unopened session that GeckoView opens and loads. */
+    fun newTabForExtension(select: Boolean): GeckoSession {
+        val tab = BrowserSession(runtime, this, openedByGecko = true)
+        addTab(tab, opener = selectedTab, select = select)
+        applySelection()
+        controller.onChanged()
+        if (select) activateWhenOpen(tab)
+        return tab.session
+    }
+
+    /** Shows an extension's popup over this window's page; false if the window is not ready for it. */
+    fun showExtensionPopup(popup: GeckoSession): Boolean = view.showExtensionPopup(popup)
+
+    fun closeExtensionPopup() = view.closeExtensionPopup()
+
+    val isExtensionPopupShowing: Boolean get() = view.isPopupShowing
+
     override fun close() {
         mainHandler.removeCallbacksAndMessages(null)
+        // GeckoView, an extension install or an update check would otherwise wait for ever.
+        view.cancelDialogs()
         view.dismiss()
         tabList.tabs.forEach(BrowserSession::close)
         screen.close()
@@ -300,6 +377,7 @@ class TabbedWindow(
     private fun addTab(tab: BrowserSession, opener: BrowserSession? = null, select: Boolean, index: Int? = null) {
         view.attach(tab)
         controller.extension?.let(tab::attach)
+        controller.extensions.enabledExtensions().forEach(tab::attachExtension)
         tabList.add(tab, opener, select, index)
     }
 
@@ -326,6 +404,8 @@ class TabbedWindow(
             if (!tab.isOpen) continue
             val active = shown && tab === selected
             tab.session.setActive(active)
+            // Extensions act on one tab: the selected one of the focused window.
+            tab.setActiveForExtensions(extensionFocus && tab === selected)
             // Android keeps the shown page's process alive first when memory runs short.
             tab.session.setPriorityHint(if (active) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
         }
@@ -333,5 +413,7 @@ class TabbedWindow(
 
     private companion object {
         const val MAX_CLOSED_TABS = 10
+        const val OPEN_CHECKS = 20
+        const val OPEN_CHECK_MS = 50L
     }
 }

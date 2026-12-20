@@ -21,8 +21,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import org.mozilla.gecko.GeckoThread
 import org.mozilla.geckoview.ContentBlocking
+import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
+import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.WebExtension
 
 /** The browser's windows in order, and which one is on the focused screen (-1 if none). */
@@ -54,6 +56,42 @@ class BrowserController(private val context: Context) : TabbedWindow.Controller 
 
     override var extension: WebExtension? = null
         private set
+
+    override val extensions = Extensions(
+        context,
+        object : Extensions.Host {
+            override fun openTab(url: String): Boolean {
+                val window = extensionTarget() ?: return false
+                window.newTab(url)
+                // Opened from the phone, e.g. "Get extensions", it must be seen.
+                if (placement?.screenOf(window) == null) placement?.showWindow(window, near = null)
+                return true
+            }
+
+            override fun newTab(select: Boolean): GeckoSession? = extensionTarget()?.newTabForExtension(select)
+
+            override fun showPopup(popup: GeckoSession): Boolean = extensionTarget()?.showExtensionPopup(popup) ?: false
+
+            override fun closePopup() = windows.forEach(TabbedWindow::closeExtensionPopup)
+
+            override fun popupInTargetWindow(): Boolean = extensionTarget()?.isExtensionPopupShowing == true
+
+            override fun onReady(extension: WebExtension) = windows.forEach { it.attachExtension(extension) }
+
+            override fun onGone(extension: WebExtension) = windows.forEach { it.detachExtension(extension) }
+
+            override fun ask(request: Extensions.PermissionRequest): GeckoResult<Boolean> =
+                questionWindow()?.askExtension(request) ?: GeckoResult.fromValue(false)
+
+            override fun onInstallFailed(name: String?, code: Int) {
+                questionWindow()?.showExtensionInstallFailed(name, code)
+            }
+        },
+    )
+
+    // The window whose selected tab extensions act on, and where their popups and tabs open: the
+    // focused window, or the last one focused while the keyboard is on a terminal.
+    private var extensionWindow: TabbedWindow? = null
 
     override val downloads = BrowserDownloads(context)
     override val clipboard = BrowserClipboard(context)
@@ -136,6 +174,7 @@ class BrowserController(private val context: Context) : TabbedWindow.Controller 
         handler.removeCallbacks(saveTask)
         save()
         stayInForeground.release()
+        setExtensionWindow(null)
         windows.forEach(TabbedWindow::close)
         windows.clear()
         active = -1
@@ -163,6 +202,7 @@ class BrowserController(private val context: Context) : TabbedWindow.Controller 
         window.close()
         windows.removeAt(index)
         if (index < active) active-- else if (index == active) active = -1
+        if (window === extensionWindow) setExtensionWindow(windows.getOrNull(active) ?: shownWindows().firstOrNull())
         publish()
         scheduleSave()
     }
@@ -185,7 +225,10 @@ class BrowserController(private val context: Context) : TabbedWindow.Controller 
         val index = window?.let(windows::indexOf) ?: -1
         if (index == active) return
         active = index
-        if (window != null) restoredActive = null
+        if (window != null) {
+            restoredActive = null
+            setExtensionWindow(window)
+        }
         publish()
         scheduleSave()
     }
@@ -232,6 +275,26 @@ class BrowserController(private val context: Context) : TabbedWindow.Controller 
                 "  window $index (on ${placement?.screenOf(window) ?: "no screen"}): ${window.debugSummary()}"
             }
     }
+
+    override fun onExtensionButton(window: TabbedWindow) = setExtensionWindow(window)
+
+    private fun setExtensionWindow(window: TabbedWindow?) {
+        if (window === extensionWindow) return
+        extensionWindow?.setExtensionFocus(false)
+        extensionWindow = window
+        window?.setExtensionFocus(true)
+    }
+
+    private fun shownWindows(): List<TabbedWindow> = windows.filter { placement?.screenOf(it) != null }
+
+    // Where extensions' tabs and popups go.
+    private fun extensionTarget(): TabbedWindow? =
+        extensionWindow?.takeIf { it in windows } ?: windows.getOrNull(active) ?: shownWindows().firstOrNull() ?: windows.firstOrNull()
+
+    // Where extensions' questions go: the focused window, else one on a monitor, else the first,
+    // which asks once it is shown.
+    private fun questionWindow(): TabbedWindow? =
+        windows.getOrNull(active) ?: shownWindows().firstOrNull() ?: extensionWindow?.takeIf { it in windows } ?: windows.firstOrNull()
 
     private fun addWindow(restored: SavedWindow?): TabbedWindow =
         TabbedWindow(context, runtime(), nextWindowId++, size, maxFps, this, restored).also { windows += it }
@@ -280,6 +343,7 @@ class BrowserController(private val context: Context) : TabbedWindow.Controller 
         runtime = it
         ProcessLifecycleOwner.get().lifecycle.addObserver(stayInForeground)
         installExtension(it)
+        extensions.start(it)
         FilePicker.clearOldUploads(context)
     }
 

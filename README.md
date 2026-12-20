@@ -144,6 +144,19 @@ explains Android's "restricted settings" step for apps not installed from Google
    site keeps its zoom. **Copy and paste** with Ctrl+C, Ctrl+X and Ctrl+V share the phone's
    clipboard. **Downloads** are saved to Downloads/LinkDesk and listed on the phone, where
    they can be opened; **file uploads** open the phone's file picker.
+   **Extensions** are Firefox extensions from addons.mozilla.org; uBlock Origin comes
+   preinstalled as the ad blocker. "Add to Firefox" (or any link to a signed `.xpi` over https)
+   asks first on the monitor, Firefox-style, listing what the extension may do (Enter cancels;
+   Add takes clicks after a moment); updates that want more permissions, and extensions asking
+   for optional ones, ask the same way, in the focused window. Each window shows their buttons
+   at the right of its address bar, with their badge, tooltip and popup (Esc or a click beside
+   it closes it); beyond three, the rest go in a puzzle-piece menu. Address-bar (page action)
+   buttons show there too while the extension shows them. A popup opens in the window whose
+   button was clicked; extensions act on the selected tab of the focused window. The phone's
+   **Extensions** card lists them with a switch, Options, Remove (after asking), **Get
+   extensions** and **Check for updates** (also done by itself once a day); Options and Get
+   extensions open a tab in the focused window. uBlock Origin can be turned off or removed
+   like any other, and stays removed.
 9. **Save battery** limits the browser to 30 frames per second. When the phone gets warm,
    LinkDesk lowers the limit by itself (to 30, then 15) and says so. **Quit** stops the
    browser, the terminal session, monitor output and capture until you open LinkDesk again;
@@ -208,7 +221,7 @@ external keyboard/mouse ─▶ InputCaptureService ─▶ SessionManager ─▶ 
 | `display` | Frame sinks (preview, screenshot, switchable outputs), monitor number cards, the pointer and its shapes |
 | `desk` | What each monitor shows, keyboard focus, the pointer across monitors, saved layouts |
 | `screen` | A private virtual display at the monitor's size, its frame copy and pointer, and input injection into its window |
-| `browser` | GeckoView runtime and page, the browser window shown on the virtual display, desktop profile |
+| `browser` | GeckoView runtime and page, the browser window shown on the virtual display, desktop profile, extensions (install dialogs, toolbar buttons, popups, bundled uBlock Origin) |
 | `displaylink` | USB permission and adapters, every monitor (detection, EDID identity, modes, on/off), frame output |
 | `app/src/main/cpp` | JNI bridge to DisplayLink Direct, libusb build, USB workarounds for non-rooted Android |
 | `ui` | Compose settings screen and preview |
@@ -346,6 +359,23 @@ Text a page copies with `navigator.clipboard.writeText` (copy buttons) is passed
 after the user's own click or key press.
 It is installed from the app's own files, never downloaded.
 
+**Extensions.** Extensions install only when signed by Mozilla (Gecko's release-channel rule),
+only from https addresses, and only after the user agrees to the permissions shown, in a dialog
+of the browser's own that a page cannot press for them: Enter cancels and Add ignores clicks
+for a second. They get no access to private browsing (LinkDesk has none). When the browser
+starts, at most once a day, Gecko asks addons.mozilla.org for updates; one that wants more
+permissions asks first. Questions still open when their window closes are answered no.
+
+uBlock Origin (`app/src/main/assets/ublock/ublock-origin.xpi`) is the release Mozilla signed
+on addons.mozilla.org, byte for byte (version and SHA-256 below); Gecko checks that signature
+when installing it. LinkDesk's own install of it, and its updates, go without asking; offered
+by a page, it asks like any other. To bundle a newer release: download it from
+https://addons.mozilla.org/firefox/addon/ublock-origin/, replace the file, and update
+`Extensions.BUNDLED_VERSION` and the line below.
+
+Bundled: uBlock Origin 1.77.4,
+SHA-256 `5ffd52b863d5a02a639423e90252f7a7f8866c5599e360970f4d1f69dfc4b74a`.
+
 **Saved tabs.** To restore windows and tabs, each tab's address, title and Gecko's saved state
 (history, scroll position and form data typed into pages) are kept in
 `browser-session.json` in the app's private storage, which other apps cannot read. Closing
@@ -466,7 +496,10 @@ the old version's service attached after an update.
 - Frames are rendered and compressed on the CPU.
 - Google Play would require an accessibility-use declaration; the app is meant for
   sideloading for now.
-- The browser has no extensions, site permission settings or date pickers yet, and each
+- Extensions made for desktop Firefox may partly work: GeckoView has no sidebar, developer
+  tools, bookmarks or history APIs, and its menus API is not open to apps, so extensions'
+  right-click menu entries are not shown.
+- The browser has no site permission settings or date pickers yet, and each
   monitor shows one window at a time. A site allowed to play DRM-controlled content cannot be
   disallowed again yet, short of clearing LinkDesk's data. Page zoom scales the page with CSS, so a few sites lay out differently than
   in Firefox. Android only lets the app read the phone's clipboard while LinkDesk is in front,
@@ -478,6 +511,12 @@ the old version's service attached after an update.
 ## License
 
 LinkDesk is licensed under the [Apache License 2.0](LICENSE).
+
+The APK also carries [uBlock Origin](https://github.com/gorhill/uBlock) by Raymond Hill and
+contributors, unmodified, as a separate program alongside LinkDesk (an aggregate): it is
+licensed under the GNU General Public License v3.0 (`LICENSE.txt` inside the `.xpi`), and its
+source code for the bundled version is at https://github.com/gorhill/uBlock/tree/1.77.4. The
+GPL covers uBlock Origin only, not LinkDesk's own code.
 
 It uses Termux's `terminal-emulator` and `terminal-view` (Apache-2.0, unlike the rest of
 Termux), [sshj](https://github.com/hierynomus/sshj) (Apache-2.0),
