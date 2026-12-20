@@ -1,6 +1,7 @@
 package dev.rajab.linkdesk.session
 
 import android.graphics.Typeface
+import dev.rajab.linkdesk.display.PointerSize
 import dev.rajab.linkdesk.display.SwitchableSink
 import dev.rajab.linkdesk.settings.ConnectionSettings
 import dev.rajab.linkdesk.ssh.SshConnector
@@ -34,6 +35,7 @@ class Terminals(private val connector: SshConnector, private var typeface: Typef
 
     private val watchers = mutableMapOf<Int, Job>()
     private var fullRedraw = false
+    private var pointerHeightPx = PointerSize.NORMAL.heightPx
 
     init {
         watch(main, closeWhenEnded = false)
@@ -46,6 +48,7 @@ class Terminals(private val connector: SshConnector, private var typeface: Typef
         val number = (_list.value.maxOf { it.number }) + 1
         val entry = newEntry(number)
         entry.session.setFullRedraw(fullRedraw)
+        entry.session.setPointerHeight(pointerHeightPx)
         _list.value = _list.value + entry
         watch(entry, closeWhenEnded = true)
         entry.session.connect(settings)
@@ -77,6 +80,12 @@ class Terminals(private val connector: SshConnector, private var typeface: Typef
     fun setFullRedraw(enabled: Boolean) {
         fullRedraw = enabled
         _list.value.forEach { it.session.setFullRedraw(enabled) }
+    }
+
+    /** Draws the mouse pointer [heightPx] tall in every terminal, live; new ones get it too. */
+    fun setPointerHeight(heightPx: Int) {
+        pointerHeightPx = heightPx
+        _list.value.forEach { it.session.setPointerHeight(heightPx) }
     }
 
     fun debugSummary(): String = _list.value.joinToString("\n") { "terminal ${it.number}: ${it.session.debugSummary()}" }

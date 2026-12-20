@@ -25,6 +25,7 @@ import dev.rajab.linkdesk.display.FrameRatePolicy
 import dev.rajab.linkdesk.display.FrameSink
 import dev.rajab.linkdesk.display.FrameSize
 import dev.rajab.linkdesk.display.PointerCursor
+import dev.rajab.linkdesk.display.PointerSize
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
@@ -77,9 +78,10 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
     private var frame: Bitmap? = null
     private var canvas: Canvas? = null
     private var tightRows: ByteBuffer? = null
-    private val cursor = PointerCursor(CURSOR_HEIGHT_PX)
-    private val underCursor: Bitmap
-    private val underCursorCanvas: Canvas
+    private var cursorHeightPx = PointerSize.NORMAL.heightPx
+    private var cursor = PointerCursor(cursorHeightPx)
+    private var underCursor = patchFor(cursor)
+    private var underCursorCanvas = Canvas(underCursor)
     private var drawnCursorBounds: Rect? = null
     private val copyExactly = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC) }
     private val patchRect = Rect()
@@ -96,13 +98,6 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
     private val outputTimer = StageTimer()
     private val frameCpuTimer = StageTimer()
     private val frameRate = RateMeter()
-
-    init {
-        // Away from the frame's edges, where the pointer's bounds are clipped, with a pixel for rounding.
-        val (width, height) = cursor.largestSize()
-        underCursor = Bitmap.createBitmap(width + 1, height + 1, Bitmap.Config.ARGB_8888)
-        underCursorCanvas = Canvas(underCursor)
-    }
 
     fun resize(newSize: FrameSize) {
         if (newSize == size) return
@@ -134,6 +129,33 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
         cursorY = y
         pointerVisible = true
         if (cursorRepaintPending.compareAndSet(false, true)) frameHandler.post(::repaintCursor)
+    }
+
+    /**
+     * Draws the pointer [heightPx] tall from now on (see [PointerSize]); every shape scales
+     * around its hotspot. Main thread.
+     */
+    fun setCursorHeight(heightPx: Int) {
+        frameHandler.post {
+            if (heightPx == cursorHeightPx) return@post
+            // Puts back what the old pointer covered before the patch is replaced, so no trail stays.
+            val target = frame
+            val changed = mutableListOf<Rect>()
+            drawnCursorBounds?.let { old ->
+                patchRect.set(0, 0, old.width(), old.height())
+                canvas?.drawBitmap(underCursor, patchRect, old, copyExactly)
+                changed += old
+            }
+            drawnCursorBounds = null
+            cursorHeightPx = heightPx
+            cursor = PointerCursor(heightPx)
+            underCursor.recycle()
+            underCursor = patchFor(cursor)
+            underCursorCanvas = Canvas(underCursor)
+            if (target == null) return@post
+            drawCursor(target)?.let { changed += it }
+            if (changed.isNotEmpty()) deliver(target, changed)
+        }
     }
 
     /** Draws the pointer in [shape] from now on, e.g. a hand over a link. */
@@ -282,6 +304,13 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
         return bounds
     }
 
+    // Room for the pixels under the largest shape away from the frame's edges, where its bounds
+    // are clipped, with a pixel for rounding.
+    private fun patchFor(cursor: PointerCursor): Bitmap {
+        val (width, height) = cursor.largestSize()
+        return Bitmap.createBitmap(width + 1, height + 1, Bitmap.Config.ARGB_8888)
+    }
+
     private fun deliver(target: Bitmap, changed: List<Rect>?) {
         if (paused) return
         outputTimer.time { sink.onFrame(target, changed) }
@@ -296,6 +325,5 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
         /** No flags: a private display that shows only this app's windows. */
         const val PRIVATE = 0
         const val MAX_IMAGES = 3
-        const val CURSOR_HEIGHT_PX = 28
     }
 }

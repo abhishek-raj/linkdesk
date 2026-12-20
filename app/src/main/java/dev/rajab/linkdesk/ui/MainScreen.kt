@@ -69,6 +69,7 @@ import dev.rajab.linkdesk.terminal.TerminalFontChoice
 import dev.rajab.linkdesk.desk.DeskState
 import dev.rajab.linkdesk.display.ContentSource
 import dev.rajab.linkdesk.display.FrameRatePolicy
+import dev.rajab.linkdesk.display.PointerSize
 import dev.rajab.linkdesk.display.DisplayMode
 import dev.rajab.linkdesk.display.SurfacePreviewSink
 import dev.rajab.linkdesk.displaylink.DisplayLinkState
@@ -188,6 +189,12 @@ fun MainScreen(
                     checked = settings.severalVideos,
                     onChange = viewModel::setSeveralVideos,
                 )
+                SwitchRow(
+                    label = stringResource(R.string.show_link_addresses_switch),
+                    hint = stringResource(R.string.show_link_addresses_hint),
+                    checked = settings.showLinkAddresses,
+                    onChange = viewModel::setShowLinkAddresses,
+                )
             }
             SectionCard(stringResource(R.string.settings_extensions)) {
                 ExtensionsSection(viewModel.extensions, onBrowserNeeded = { viewModel.selectSource(ContentSource.BROWSER) })
@@ -230,6 +237,7 @@ fun MainScreen(
                     onNaturalScrollChange = viewModel::setNaturalScroll,
                     onOpenTouchpad = onOpenTouchpad,
                 )
+                PointerSizeSection(settings.pointerSize, onChange = viewModel::setPointerSize)
             }
             SectionCard(title = null) {
                 TroubleshootingSection(
@@ -831,6 +839,34 @@ private fun CaptureSection(
             Text(stringResource(R.string.capture_hint, CaptureHotkey.LABEL), style = MaterialTheme.typography.bodySmall)
             if (!InputCaptureService.MOUSE_CAPTURE_SUPPORTED) {
                 Text(stringResource(R.string.capture_mouse_needs_touchpad), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+/** The pointer's size on every monitor, applied at once. */
+@Composable
+private fun PointerSizeSection(size: PointerSize, onChange: (PointerSize) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.pointer_size_title), style = MaterialTheme.typography.titleMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (each in PointerSize.entries) {
+                FilterChip(
+                    selected = size == each,
+                    onClick = { onChange(each) },
+                    label = {
+                        Text(
+                            stringResource(
+                                when (each) {
+                                    PointerSize.SMALL -> R.string.pointer_size_small
+                                    PointerSize.NORMAL -> R.string.pointer_size_normal
+                                    PointerSize.LARGE -> R.string.pointer_size_large
+                                    PointerSize.EXTRA_LARGE -> R.string.pointer_size_extra_large
+                                },
+                            ),
+                        )
+                    },
+                )
             }
         }
     }

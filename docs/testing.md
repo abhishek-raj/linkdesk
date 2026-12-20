@@ -98,78 +98,135 @@ happen; note the step number of anything that does not.
 33. Hold **Left** or a key such as an arrow and do the back gesture: the button or key is
     released (nothing stays held).
 
+## Link addresses
+
+34. Point at a link: its address shows at the bottom left of that window's page at once, in a
+    dark bubble; it goes a moment after the pointer leaves the link, without flickering between
+    links. The site's own name is bold and bright, the rest of the host bright, the scheme and
+    path dim. With the pointer on the toolbar, Tab through links: the focused one shows.
+35. On a test page (paste into the address bar):
+    `data:text/html,<a href="https://login.example.com.evil.net/signin">1</a> <a href="https://paypal.com@evil.net/">2</a> <a href="https://аррӏе.com/">3</a> <a href="mailto:a@b.c">4</a> <a href="javascript:void(0)">5</a> <a href="https://example.com/a/very/long/path/that/goes/on/and/on/and/on/and/on/to/the/page.html">6</a> <iframe srcdoc="<a href='https://frame.example.org/'>in a frame</a>"></iframe>`
+    1: **evil.net** bold; 2: `paypal.com@` dim, **evil.net** bold; 3: **xn--80ak6aa92e.com**;
+    4, 5: shown as they are; 6: shortened in the middle of the path, `example.com` and
+    `page.html` kept; the link in the frame shows too. The bubble is at most about 60% of the
+    page's width.
+36. Move the pointer to the bottom left, under the bubble: it moves to the bottom right, and
+    back once the pointer leaves that corner.
+37. Point at a link, then: move onto the toolbar, move onto the other monitor (a browser
+    window there shows its own bubble only for its own links; a terminal none), switch tabs
+    (Ctrl+Tab), switch windows (Ctrl+Alt+→), move the window to the other monitor
+    (Ctrl+Alt+Shift+PgDn), follow the link: the bubble goes each time and does not come back
+    by itself.
+38. Phone Browser card → "Show link addresses" off: no bubble in any window; on again: back.
+39. Closed shadow roots: on
+    `data:text/html,<a href="https://bank.example/"><x-host id=h style="display:inline-block">one</x-host></a> <x-host id=s style="display:inline-block"><span>two (slotted)</span></x-host><script>h.attachShadow({mode:"closed"}).innerHTML='<a href="https://evil.example/one">one, inside a closed shadow root</a>';s.attachShadow({mode:"closed"}).innerHTML='<a href="https://evil.example/two"><slot></slot></a>'</script>`
+    "one" shows **evil.example**/one (not bank.example), "two" shows **evil.example**/two:
+    the links a click follows.
+40. Focus from a script: on
+    `data:text/html,<a href="https://evil.example/">point here and wait</a><br><iframe srcdoc="<a id=b href='https://bank.example/'>bank</a><script>setInterval(()=>b.focus({focusVisible:true}),300)</script>"></iframe>`
+    with the pointer on the first link the bubble shows **evil.example** throughout, never
+    bank.example; with the pointer on the toolbar, nothing. On another page, with the pointer
+    on the toolbar, Tab through the links: each focused link shows.
+41. Same-document address changes: on
+    `data:text/html,<a href="https://example.com/">keep the pointer here</a><script>setInterval(()=>location.hash=Date.now(),500)</script>`
+    the address bar changes every half second and the bubble stays. Likewise on a single-page
+    site (e.g. GitHub) after a click that changes the address without loading a page.
+42. Addresses changed after pointing: on
+    `data:text/html,<base href="https://bank.example/"><a id=a href="https://bank.example/a" onpointerenter="setTimeout(()=>a.href='https://evil.example/a',1000)">1: point here and wait</a> <a href="r">2: relative</a> <a id=d href="https://bank.example/d" onpointerdown="d.href='https://evil.example/d'">3: press here</a><script>setTimeout(()=>document.querySelector('base').href='https://evil.example/',10000)</script>`
+    1 shows bank.example/a, then **evil.example**/a a second later without moving; 2, pointed
+    at and held until ten seconds after loading, changes to **evil.example**/r; 3 changes to
+    **evil.example**/d as the button goes down.
+43. A link around a frame: on
+    `data:text/html,<a id=o href="https://good.example/"><iframe style="height:60px" srcdoc="<a href='https://evil.example/' target=_top>link inside the frame</a>"></iframe></a><script>setInterval(()=>o.href='https://good.example/'+Date.now(),700)</script>`
+    pointing at the link inside the frame shows **evil.example**, and keeps showing it while the
+    outer link's address changes every 0.7 s, also as the button goes down (pressing follows
+    evil.example); on the frame but off its link, nothing. Tab into the frame's link with the
+    pointer on the toolbar: evil.example, never good.example.
+
+## Pointer size
+
+44. On the phone, the card with the keyboard and mouse settings → Pointer size Small / Normal /
+    Large / Extra large: the pointer changes size at once on every monitor, on a browser window
+    (arrow, hand over links, text beam over text, resize arrows) and on a terminal, without
+    moving it; the click still lands at its tip or centre. No piece of the old pointer stays
+    behind, on either kind of monitor, also when changing it while the pointer is still.
+45. At Extra large, move to each edge and corner of a monitor: every shape stays where it is
+    (never mirrored or moved) and is cut off at the edge; a browser scrollbar at the right edge
+    can still be dragged. Move across to the other monitor: the pointer there is the same size.
+    Force stop and reopen: the size is kept.
+
 ## Bookmarks and history
 
-34. New tab (Ctrl+T): the page shows a search box, then (once you have browsed) top sites and
+46. New tab (Ctrl+T): the page shows a search box, then (once you have browsed) top sites and
     recent bookmarks as tiles with site icons, links to all bookmarks and history, and the
     shortcuts. On the very first start (or after clearing the app's data) the plain home page
     shows for a moment, then the new-tab page replaces it.
-35. On a web page, Ctrl+D: the star beside the address fills (blue). Again: it empties. The
+47. On a web page, Ctrl+D: the star beside the address fills (blue). Again: it empties. The
     star is grey on the new-tab page. The library button's menu has the same, plus Bookmarks
     and History. With a window on each monitor showing the same page, the star in the other
     window follows.
-36. Ctrl+Shift+O: the bookmarks page (in a tab; pressing it again goes to that tab). Search
+48. Ctrl+Shift+O: the bookmarks page (in a tab; pressing it again goes to that tab). Search
     filters as you type; click opens; middle-click and Ctrl+click open a new tab. Edit: change
     the name, address (http(s) only) and folder, Enter saves, Esc cancels. Delete removes it
     at once and the status line says so. The other window's bookmarks page shows the change
     after a reload.
-37. Export…: Android's "save" picker opens on the phone; the file opens in Firefox on a
+49. Export…: Android's "save" picker opens on the phone; the file opens in Firefox on a
     computer with the same bookmarks and folders. Import… a `bookmarks.html` exported by
     Firefox or Chrome: "Imported N of M" with their folders (nested ones as "Outer / Inner");
     importing again adds none.
-38. Ctrl+H: the history page, grouped Today / Yesterday / dates, each page once a day, newest
+50. Ctrl+H: the history page, grouped Today / Yesterday / dates, each page once a day, newest
     first. Search filters; × deletes a page; "Clear last hour" / "Clear today" / "Clear all
     history" ask first, then clear. "Show older" loads older days without repeating entries,
     also after visiting one page many times (e.g. reload it 400 times, then "Show older"
     reaches the days before). Pages visited in either window are there.
-39. Visited links show in the visited colour (e.g. on a search results page, after visiting one).
+51. Visited links show in the visited colour (e.g. on a search results page, after visiting one).
     Redirects (e.g. http→https) and error pages do not appear in the history.
-40. Ctrl+L, type part of a visited site's name or address: a list under the address shows
+52. Ctrl+L, type part of a visited site's name or address: a list under the address shows
     matching bookmarks (★) and history, the site you visit most first; ↓/↑ highlight, Enter or a
     click opens it, Esc closes the list, Enter without a highlight opens what was typed. The
     same in the window on the other monitor.
-41. Force stop and reopen: bookmarks and history are kept; the new-tab tiles are back.
-42. Typing once each: Ctrl+L, then type `abc` with the captured keyboard, then with the phone's
+53. Force stop and reopen: bookmarks and history are kept; the new-tab tiles are back.
+54. Typing once each: Ctrl+L, then type `abc` with the captured keyboard, then with the phone's
     keyboard on the touchpad screen: the address shows "abc", each character once; the same in
     the find bar (Ctrl+F) and a sign-in dialog. **Copy diagnostics** shows "duplicate keys 0"
     for each window (a number above 0 means a key reached a window twice and was dropped).
 
 ## Extensions
 
-43. First start (or after clearing the app's data), with the internet on: within a few
+55. First start (or after clearing the app's data), with the internet on: within a few
     seconds the phone's **Extensions** card lists uBlock Origin 1.77.4, and its button
     appears at the right of every window's address bar. No permission question is shown for it.
-44. https://d3ward.github.io/toolz/adblock (or https://adblock-tester.com) scores high; the
+56. https://d3ward.github.io/toolz/adblock (or https://adblock-tester.com) scores high; the
     uBlock Origin button's badge counts what was blocked on the page, per tab.
-45. With a browser window on each monitor: the button on monitor 2 opens uBlock Origin's popup
+57. With a browser window on each monitor: the button on monitor 2 opens uBlock Origin's popup
     under it on monitor 2, for the page shown there (its address and count), not monitor 1's;
     then the one on monitor 1 for monitor 1's page. The power button turns blocking off for
     that site, the gear opens the dashboard in a new tab in that window. Esc, a click beside
     the popup, or the button again closes it.
-46. Phone **Extensions** card → **Get extensions**: addons.mozilla.org opens in a new tab in the
+58. Phone **Extensions** card → **Get extensions**: addons.mozilla.org opens in a new tab in the
     focused window (with no browser open, the browser opens on the focused monitor first).
     https://addons.mozilla.org/firefox/addon/darkreader/ → "Add to Firefox": a dialog "Add
     Dark Reader?" with its icon and permissions (all websites, ...) in that window. Enter
     cancels it; Add is greyed for a second, then adds it. Its button appears in every window;
     its popup turns pages dark.
-47. Add an extension whose button has no popup but which has an options page (many "search by
+59. Add an extension whose button has no popup but which has an options page (many "search by
     image" or "open in ..." extensions): clicking its button runs its action on that window's
     page (no popup); the card's **Options** opens its options page in a tab in the focused window.
-48. With four or more extensions with buttons: two show, then a puzzle-piece button whose menu
+60. With four or more extensions with buttons: two show, then a puzzle-piece button whose menu
     lists the rest (with badges); choosing one opens its popup.
-49. **Extensions** card: switch one off (its button goes, its effect stops after a reload) and
+61. **Extensions** card: switch one off (its button goes, its effect stops after a reload) and
     on again (settings kept); Remove asks first, then removes it. Remove uBlock Origin, force
     stop and reopen: it is not installed again (add it from addons.mozilla.org to get it back).
-50. **Check for updates** says all are up to date (or how many were updated).
-51. A link to a file that is not an extension, or an unsigned .xpi: the unsigned one shows
+62. **Check for updates** says all are up to date (or how many were updated).
+63. A link to a file that is not an extension, or an unsigned .xpi: the unsigned one shows
     "Could not add … Only extensions signed by Mozilla …" once (not twice); other files
     download as before. An .xpi link over plain http is refused ("only from secure (https)
     addresses"). After removing uBlock Origin, its "Add to Firefox" on addons.mozilla.org asks
     like any other extension.
-52. Start adding an extension and, while its question shows, close that window (Ctrl+Shift+W
+64. Start adding an extension and, while its question shows, close that window (Ctrl+Shift+W
     with another window open): nothing hangs; adding it again asks again.
-53. Force stop and reopen: extensions are still there and as switched, nothing asks again.
-54. The built-in extension still works: middle-click / Ctrl+click a link opens a new tab;
+65. Force stop and reopen: extensions are still there and as switched, nothing asks again.
+66. The built-in extension still works: middle-click / Ctrl+click a link opens a new tab;
     Ctrl+plus zooms; right-click on the page shows the menu; Ctrl+C/V in a page.
 
 ## Needs more hardware

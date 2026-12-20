@@ -1,6 +1,7 @@
 package dev.rajab.linkdesk.settings
 
 import dev.rajab.linkdesk.display.FrameSize
+import dev.rajab.linkdesk.display.PointerSize
 import dev.rajab.linkdesk.ssh.SshTarget
 import dev.rajab.linkdesk.terminal.TerminalFontChoice
 
@@ -20,6 +21,10 @@ data class ConnectionSettings(
     val naturalScroll: Boolean = true,
     /** Videos in several browser windows play at once, rather than one pausing the others. */
     val severalVideos: Boolean = true,
+    /** The address of the link under the pointer shows at the bottom of the page, against fake links. */
+    val showLinkAddresses: Boolean = true,
+    /** How tall the pointer is drawn on every monitor. */
+    val pointerSize: PointerSize = PointerSize.NORMAL,
     /** The terminals' font. */
     val terminalFont: TerminalFontChoice = TerminalFontChoice.BUNDLED,
     /** The name of the font file the user picked, shown on the phone; null if none. */

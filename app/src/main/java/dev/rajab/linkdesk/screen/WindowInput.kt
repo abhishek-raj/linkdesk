@@ -12,6 +12,12 @@ import dev.rajab.linkdesk.display.FrameSize
 import dev.rajab.linkdesk.input.MouseSample
 import dev.rajab.linkdesk.input.PointerAction
 import dev.rajab.linkdesk.input.PointerTracker
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** Where the pointer is on a window's screen, in screen pixels, and whether it is there at all (not on another monitor). */
+data class WindowPointer(val x: Float, val y: Float, val shown: Boolean)
 
 /**
  * Delivers the captured mouse and keyboard to the window shown on [screen], the way Android
@@ -39,6 +45,11 @@ class WindowInput(private val screen: VirtualScreen, private val window: () -> V
     val pointerX: Float get() = pointer.x
     val pointerY: Float get() = pointer.y
 
+    private val _position = MutableStateFlow(WindowPointer(pointer.x, pointer.y, shown = false))
+
+    /** Where the pointer is, and whether it is on this window's screen, e.g. for the link bubble. */
+    val position: StateFlow<WindowPointer> = _position.asStateFlow()
+
     /** Key presses delivered, and how many the window handled. */
     var keysDelivered = 0
         private set
@@ -51,6 +62,7 @@ class WindowInput(private val screen: VirtualScreen, private val window: () -> V
         // The pointer stays where it was, inside the new size.
         val (x, y) = pointer.x to pointer.y
         pointer = PointerTracker(size.width, size.height).apply { moveTo(x, y) }
+        _position.value = _position.value.copy(x = pointer.x, y = pointer.y)
     }
 
     fun onMouse(sample: MouseSample) {
@@ -58,6 +70,7 @@ class WindowInput(private val screen: VirtualScreen, private val window: () -> V
             when (action) {
                 is PointerAction.Moved -> {
                     screen.moveCursor(action.x, action.y)
+                    _position.value = WindowPointer(action.x, action.y, shown = true)
                     dispatch(if (heldButtons == 0) MotionEvent.ACTION_HOVER_MOVE else MotionEvent.ACTION_MOVE)
                 }
                 is PointerAction.Pressed -> {
@@ -97,11 +110,18 @@ class WindowInput(private val screen: VirtualScreen, private val window: () -> V
     fun warpTo(x: Float, y: Float) {
         pointer.moveTo(x, y)
         screen.moveCursor(pointer.x, pointer.y)
+        _position.value = WindowPointer(pointer.x, pointer.y, shown = true)
         dispatch(if (heldButtons == 0) MotionEvent.ACTION_HOVER_MOVE else MotionEvent.ACTION_MOVE)
     }
 
     /** Hides the pointer, e.g. when it moves on to another screen. */
-    fun hidePointer() = screen.hideCursor()
+    fun hidePointer() {
+        // The page is told the pointer left, as for a real mouse leaving a window, so hover
+        // state (e.g. the link it shows the address of) is not left behind.
+        if (heldButtons == 0 && _position.value.shown) dispatch(MotionEvent.ACTION_HOVER_EXIT)
+        screen.hideCursor()
+        _position.value = _position.value.copy(shown = false)
+    }
 
     /** Releases held mouse buttons, e.g. when input capture stops mid-drag. */
     fun release() {

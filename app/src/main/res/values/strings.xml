@@ -291,4 +291,11 @@
     <string name="library_history">History (Ctrl+H)</string>
     <string name="history_today">Today</string>
     <string name="history_yesterday">Yesterday</string>
+    <string name="show_link_addresses_switch">Show link addresses</string>
+    <string name="show_link_addresses_hint">The address of the link under the pointer shows at the bottom of the page on the monitor, the site\'s own name in bold, so a link pretending to go elsewhere stands out.</string>
+    <string name="pointer_size_title">Pointer size</string>
+    <string name="pointer_size_small">Small</string>
+    <string name="pointer_size_normal">Normal</string>
+    <string name="pointer_size_large">Large</string>
+    <string name="pointer_size_extra_large">Extra large</string>
 </resources>

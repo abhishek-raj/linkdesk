@@ -4,6 +4,7 @@ import android.graphics.Typeface
 import com.termux.view.TerminalRenderer
 import dev.rajab.linkdesk.display.FrameSink
 import dev.rajab.linkdesk.display.FrameSize
+import dev.rajab.linkdesk.display.PointerSize
 import dev.rajab.linkdesk.input.MouseSample
 import dev.rajab.linkdesk.settings.ConnectionSettings
 import dev.rajab.linkdesk.ssh.HostKeyMismatchException
@@ -64,6 +65,7 @@ class SessionManager(
     private var textSizePx = ConnectionSettings().textSizePx
     private var typeface = initialTypeface
     private var fullRedraw = false
+    private var pointerHeightPx = PointerSize.NORMAL.heightPx
 
     fun connect(settings: ConnectionSettings) {
         val (attempt, size) = synchronized(lock) {
@@ -93,6 +95,15 @@ class SessionManager(
             terminal
         }
         session?.setFullRedraw(enabled)
+    }
+
+    /** Draws the mouse pointer [heightPx] tall, live if connected. */
+    fun setPointerHeight(heightPx: Int) {
+        val session = synchronized(lock) {
+            pointerHeightPx = heightPx
+            terminal
+        }
+        session?.setPointerHeight(heightPx)
     }
 
     /** Changes the font size, live if connected; fewer pixels per character fit more text. */
@@ -167,6 +178,7 @@ class SessionManager(
                 session.resize(size.width, size.height)
                 if (textSizePx != settings.textSizePx || typeface != startFont) session.setFont(textSizePx, typeface)
                 if (fullRedraw) session.setFullRedraw(true)
+                if (pointerHeightPx != PointerSize.NORMAL.heightPx) session.setPointerHeight(pointerHeightPx)
                 true
             }
             // Disconnected while connecting: drop the new session without holding the lock.

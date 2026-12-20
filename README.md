@@ -153,6 +153,16 @@ explains Android's "restricted settings" step for apps not installed from Google
    picker on the phone. History is grouped by day, with delete and "clear last hour / today /
    all"; 90 days are kept, and visited links show as visited. Every window shares the same
    bookmarks and history.
+   **Link addresses**: pointing at a link (or, with the pointer off the page, reaching it with
+   Tab) shows its address at the bottom left of that window's page, as desktop browsers do, to
+   spot fake links: the site's own name (the registrable domain, e.g. **evil.net** in
+   `login.example.com.evil.net`, or after an `@`) in bold, international hosts in their `xn--`
+   form so look-alike letters show, other addresses (`javascript:`, `mailto:`, `data:`,
+   `file:`) as they are. Long addresses lose the middle of their path, never the site's name.
+   It moves to the right while the pointer is under it, and goes when the pointer moves onto
+   the toolbar, another monitor or a terminal. **Show link addresses** on the phone's Browser
+   card turns it off. The registrable domain is found from a built-in list of shared suffixes
+   (co.uk, github.io and the like), not the full public suffix list.
    **Extensions** are Firefox extensions from addons.mozilla.org; uBlock Origin comes
    preinstalled as the ad blocker. "Add to Firefox" (or any link to a signed `.xpi` over https)
    asks first on the monitor, Firefox-style, listing what the extension may do (Enter cancels;
@@ -178,7 +188,9 @@ explains Android's "restricted settings" step for apps not installed from Google
     drag in progress is let go where it is. **Keyboard** opens the
     phone's keyboard, and the extra keys row adds Esc, Tab, Ctrl, Alt, arrows, Home, End, Page
     Up/Down and, under **FN**, F1-F12. Ctrl and Alt apply to the next key; tap twice to lock
-    them. **Natural scrolling** sets which way two fingers scroll. While this screen is open it
+    them. **Natural scrolling** sets which way two fingers scroll. **Pointer size** (Small,
+    Normal, Large, Extra large: 20, 28, 40 or 56 monitor pixels tall) changes the pointer on
+    every monitor at once, browser windows and terminals alike. While this screen is open it
     also takes a connected mouse (Android's pointer capture) and keyboard, without the
     accessibility service: this is how the mouse works before Android 14. **Release mouse**
     or Ctrl+Alt+Esc gives the mouse back to the phone.
@@ -291,7 +303,10 @@ Design notes:
   pointer event the window's views are asked which icon shows there, as Android does for a real
   mouse, so the toolbar and tab strip keep the arrow. Each tab keeps the last shape its page
   asked for, for when it is shown again. Each monitor draws the shape of the window it shows;
-  terminals show the arrow.
+  terminals show the arrow. Every shape scales with **Pointer size** around its hotspot, and is
+  cut off at the monitor's edges, never mirrored or moved; changing the size puts back the
+  pixels under the old pointer first and sizes the saved patch under it for the new one, so it
+  leaves no trail.
 - **Bookmarks and history:** the browser's own pages (new tab, bookmarks, history) are HTML
   pages in the built-in extension (`assets/linkdesk/extension/pages`), so they work like any
   page with the pointer and keyboard; they ask the app for bookmarks and history over the
@@ -370,9 +385,20 @@ folder, and cleared when the browser starts again.
 **Built-in extension.** A small extension bundled in the app
 (`app/src/main/assets/linkdesk/extension`) does what GeckoView leaves to apps: opening links
 in new tabs on middle-click and Ctrl+click, the right-click menu outside links and images,
-page zoom (`zoom.js`) and copy and paste (`clipboard.js`, which talks to the app as the
+page zoom (`zoom.js`), copy and paste (`clipboard.js`, which talks to the app as the
 native app `linkdesk_clipboard`; Gecko accepts only letters, digits, `_` and `.` in that
-name). Bump `version` in its `manifest.json` whenever it changes, or Gecko keeps the old one.
+name) and the hovered link's address (`hover.js`). Bump `version` in its `manifest.json`
+whenever it changes, or Gecko keeps the old one.
+The link shown is the one a click would follow: found from the innermost element under the
+pointer, inside closed shadow roots too, and up through slots and shadow hosts as the click
+goes, but never a link around a frame (the frame's own document reports its links); reported
+again when its address or the page's `<base>` changes, and when the button goes down. A link
+focused with the keyboard counts only right after a Tab or arrow key in that frame (not a
+script's `focus()`), and only shows while the pointer is off the page: it never stands in for
+the link under the pointer. Reports carry their time, so only the latest counts; the app
+applies at most 20 a second per tab, and forgets them when another page loads, the tab
+changes, the window leaves its monitor, or the pointer leaves the page (not on `pushState` or
+`#anchor` changes).
 Its scripts run in every page but
 only react to the user's own clicks and keys (not events a page makes up); the app opens only
 http and https addresses they send, and pastes only on the user's own Ctrl+V or menu choice.

@@ -171,6 +171,16 @@ class AppContainer(context: Context) {
             settingsRepository.settings.map { it.severalVideos }.distinctUntilChanged().collect(browser::setSeveralVideos)
         }
         appScope.launch {
+            settingsRepository.settings.map { it.showLinkAddresses }.distinctUntilChanged().collect(browser::setShowLinkAddresses)
+        }
+        appScope.launch {
+            // Every monitor's pointer, browser windows and terminals alike, at once.
+            settingsRepository.settings.map { it.pointerSize.heightPx }.distinctUntilChanged().collect { heightPx ->
+                browser.setPointerHeight(heightPx)
+                terminals.setPointerHeight(heightPx)
+            }
+        }
+        appScope.launch {
             settingsRepository.settings
                 .map { it.fullRedraw }
                 .distinctUntilChanged()

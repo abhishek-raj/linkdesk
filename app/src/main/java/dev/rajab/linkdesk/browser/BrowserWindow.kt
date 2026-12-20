@@ -8,6 +8,14 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.graphics.Typeface
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import dev.rajab.linkdesk.screen.WindowPointer
 import android.util.Log
 import android.util.TypedValue
 import android.view.Display
@@ -96,6 +104,19 @@ class BrowserWindow(
     private var popup: GeckoSession? = null
 
     val isPopupShowing: Boolean get() = popup != null
+
+    // The address of the link under the pointer, at the page's bottom left (or right, when the
+    // pointer is there), and what decides it.
+    private lateinit var linkBubble: TextView
+    private var hoverLinks = LinkReports.Links()
+    private var showLinkAddresses = true
+    private var pointerInPage = true
+    private var linkShown: String? = null
+    private var linkShownWidth = 0
+    private val hideLinkBubble = Runnable {
+        if (::linkBubble.isInitialized) linkBubble.visibility = View.GONE
+        linkShown = null
+    }
 
     // Where the page's dialogs are shown, above the page.
     private lateinit var dialogLayer: FrameLayout
@@ -273,9 +294,32 @@ class BrowserWindow(
             setOnClickListener { closeExtensionPopup() }
             addView(popupView, FrameLayout.LayoutParams(POPUP_WIDTH_PX, POPUP_HEIGHT_PX, Gravity.TOP or Gravity.END))
         }
+        linkBubble = TextView(context).apply {
+            setTextColor(BrowserStyle.SECONDARY_TEXT_COLOR)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, BrowserStyle.SMALL_TEXT_PX)
+            background = GradientDrawable().apply {
+                setColor(BrowserStyle.BAR_COLOR)
+                cornerRadius = LINK_CORNER_PX
+                setStroke(1, LINK_BORDER_COLOR)
+            }
+            setPadding(LINK_PADDING_PX * 2, LINK_PADDING_PX, LINK_PADDING_PX * 2, LINK_PADDING_PX)
+            isSingleLine = true
+            // Only if LinkStatus.fit could not make it fit.
+            ellipsize = TextUtils.TruncateAt.END
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            visibility = View.GONE
+        }
         setContentView(
             FrameLayout(context).apply {
                 addView(column)
+                addView(
+                    linkBubble,
+                    FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
+                        setMargins(LINK_MARGIN_PX, LINK_MARGIN_PX, LINK_MARGIN_PX, LINK_MARGIN_PX)
+                    },
+                )
                 addView(suggestionLayer)
                 addView(menuLayer)
                 addView(popupLayer)
@@ -315,6 +359,13 @@ class BrowserWindow(
             }
             launch { owner.downloads.downloads.collect(::showDownloads) }
             launch {
+                owner.showLinkAddresses.collect {
+                    showLinkAddresses = it
+                    updateLinkBubble()
+                }
+            }
+            launch { owner.input.position.collect(::onPointer) }
+            launch {
                 owner.places.bookmarksChanged.collect {
                     starUrl = null
                     updateStar()
@@ -341,6 +392,7 @@ class BrowserWindow(
 
     override fun onStop() {
         closeExtensionPopup()
+        hideLinkBubbleNow()
         extensionsJob = null
         scope?.cancel()
         scope = null
@@ -520,6 +572,11 @@ class BrowserWindow(
     /** Shows [newTab]'s page, or none. */
     fun showTab(newTab: BrowserSession?) {
         if (newTab === tab) return
+        // A link under the pointer in one tab is not one in the next.
+        tab?.clearHoverLink()
+        newTab?.clearHoverLink()
+        hoverLinks = LinkReports.Links()
+        hideLinkBubbleNow()
         if (::contextMenu.isInitialized) contextMenu.close()
         closeExtensionPopup()
         findBar.close()
@@ -617,6 +674,93 @@ class BrowserWindow(
         }
     }
 
+    // The pointer moved: off the page (onto the toolbar, another monitor or a terminal), its
+    // link is gone; over the bubble, the bubble moves aside.
+    private fun onPointer(position: WindowPointer) {
+        if (!::page.isInitialized) return
+        val at = IntArray(2)
+        page.getLocationInWindow(at)
+        val inPage = position.shown && position.x >= at[0] && position.x < at[0] + page.width && position.y >= at[1] && position.y < at[1] + page.height
+        if (!inPage && pointerInPage) tab?.clearHoverLink(LinkReports.Source.POINTER)
+        pointerInPage = inPage
+        updateLinkBubble()
+    }
+
+    // Shows the link under the pointer at once; hides it a moment after, so moving from link
+    // to link does not flicker.
+    private fun updateLinkBubble() {
+        if (!::linkBubble.isInitialized) return
+        // While the pointer is on the page, only the link under it: a focused link, which a
+        // frame's script can cause, must not stand in for it.
+        val url = hoverLinks.shown(pointerInPage)?.takeIf { showLinkAddresses && page.width > 0 }
+        if (url == null) {
+            if (linkBubble.visibility == View.VISIBLE) {
+                linkBubble.removeCallbacks(hideLinkBubble)
+                linkBubble.postDelayed(hideLinkBubble, LINK_HIDE_DELAY_MS)
+            }
+            return
+        }
+        linkBubble.removeCallbacks(hideLinkBubble)
+        if (url != linkShown || page.width != linkShownWidth) {
+            linkShown = url
+            linkShownWidth = page.width
+            val maxWidth = (page.width * LINK_MAX_WIDTH_FRACTION).toInt()
+            linkBubble.maxWidth = maxWidth
+            linkBubble.text = linkText(url, (maxWidth - linkBubble.paddingLeft - linkBubble.paddingRight).toFloat())
+            linkBubble.measure(
+                View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+        }
+        linkBubble.visibility = View.VISIBLE
+        placeLinkBubble()
+    }
+
+    private fun hideLinkBubbleNow() {
+        if (!::linkBubble.isInitialized) return
+        linkBubble.removeCallbacks(hideLinkBubble)
+        hideLinkBubble.run()
+    }
+
+    /** [url] fitted to [maxWidth] pixels: the site's own name bold and bright, the host bright, the rest dim. */
+    private fun linkText(url: String, maxWidth: Float): CharSequence {
+        val regular = linkBubble.paint
+        val bold = TextPaint(regular).apply { typeface = Typeface.create(regular.typeface, Typeface.BOLD) }
+        val parts = LinkStatus.fit(LinkStatus.parts(url), maxWidth) { text, strong -> (if (strong) bold else regular).measureText(text) }
+        return SpannableStringBuilder().apply {
+            for (part in parts) {
+                val start = length
+                append(part.text)
+                when (part.kind) {
+                    LinkStatus.Kind.DOMAIN -> {
+                        setSpan(StyleSpan(Typeface.BOLD), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        setSpan(ForegroundColorSpan(Color.WHITE), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                    LinkStatus.Kind.SUBDOMAIN, LinkStatus.Kind.PORT, LinkStatus.Kind.OTHER ->
+                        setSpan(ForegroundColorSpan(Color.WHITE), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    // Bottom left, or bottom right while the pointer is where it would be on the left.
+    private fun placeLinkBubble() {
+        val params = linkBubble.layoutParams as FrameLayout.LayoutParams
+        val position = owner.input.position.value
+        val at = IntArray(2)
+        page.getLocationInWindow(at)
+        val width = linkBubble.measuredWidth + 2 * LINK_MARGIN_PX
+        val height = linkBubble.measuredHeight + 2 * LINK_MARGIN_PX
+        val bottom = at[1] + page.height
+        val overLeft = position.shown && position.x < at[0] + width && position.y >= bottom - height
+        val gravity = Gravity.BOTTOM or (if (overLeft) Gravity.END else Gravity.START)
+        if (params.gravity != gravity) {
+            params.gravity = gravity
+            linkBubble.layoutParams = params
+        }
+    }
+
     /** Ctrl+D and the star: bookmarks the page shown, or removes its bookmark. */
     private fun toggleBookmark() {
         val shown = tab ?: return
@@ -690,6 +834,12 @@ class BrowserWindow(
         }
         val shown = tab ?: return
         tabJob = scope?.launch {
+            launch {
+                shown.hoverLinks.collect {
+                    hoverLinks = it
+                    updateLinkBubble()
+                }
+            }
             shown.page.collect { state ->
                 updateToolbarVisibility()
                 progress.visibility = if (state.loading) View.VISIBLE else View.INVISIBLE
@@ -933,6 +1083,12 @@ class BrowserWindow(
         const val POPUP_HEIGHT_PX = 560
         const val POPUP_ELEVATION_PX = 12f
         const val POPUP_MARGIN_PX = 8
+        const val LINK_MAX_WIDTH_FRACTION = 0.6f
+        const val LINK_HIDE_DELAY_MS = 100L
+        const val LINK_MARGIN_PX = 4
+        const val LINK_PADDING_PX = 3
+        const val LINK_CORNER_PX = 6f
+        val LINK_BORDER_COLOR = Color.rgb(0x45, 0x46, 0x4A)
         val ZOOM_IN_KEYS = setOf(KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_NUMPAD_ADD)
         val ZOOM_OUT_KEYS = setOf(KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT)
     }

@@ -16,6 +16,7 @@ import com.termux.view.TerminalRenderer
 import dev.rajab.linkdesk.diagnostics.StageTimer
 import dev.rajab.linkdesk.display.FrameSink
 import dev.rajab.linkdesk.display.PointerCursor
+import dev.rajab.linkdesk.display.PointerSize
 import dev.rajab.linkdesk.input.MouseBatcher
 import dev.rajab.linkdesk.input.MouseSample
 import dev.rajab.linkdesk.input.PointerAction
@@ -101,7 +102,7 @@ class RemoteTerminal(
     private var canvas = Canvas(frame)
     private var pointer = PointerTracker(initialLayout.widthPx, initialLayout.heightPx)
     private val mouse = MouseReporter()
-    private var cursor = PointerCursor(initialLayout.cellHeightPx)
+    private var cursor = PointerCursor(PointerSize.NORMAL.heightPx)
 
     private var pointerVisible = false
 
@@ -164,6 +165,15 @@ class RemoteTerminal(
         pointer.releaseAll().forEach(::handlePointerAction)
     }
 
+    /**
+     * Draws the mouse pointer [heightPx] tall from now on (see [PointerSize]). The next frame
+     * repaints where the old one was, so it leaves no trail.
+     */
+    fun setPointerHeight(heightPx: Int) = post {
+        cursor = PointerCursor(heightPx)
+        if (pointerVisible) scheduleRender()
+    }
+
     /** Re-renders and sends the whole frame every time if [enabled], bypassing change tracking. */
     fun setFullRedraw(enabled: Boolean) = post {
         fullRedraw = enabled
@@ -185,7 +195,6 @@ class RemoteTerminal(
     fun setFont(textSizePx: Int, typeface: Typeface) = post {
         val newRenderer = TerminalRenderer(textSizePx, typeface)
         renderer = newRenderer
-        cursor = PointerCursor(newRenderer.fontLineSpacing)
         applyLayout(TerminalLayout(layout.widthPx, layout.heightPx, newRenderer.fontWidth, newRenderer.fontLineSpacing))
         // The grid may be unchanged while the glyphs still need redrawing.
         markFullFrame()

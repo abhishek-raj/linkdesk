@@ -1,5 +1,8 @@
 package dev.rajab.linkdesk.browser
 
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.PointerIcon
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -168,8 +171,10 @@ class BrowserSession(
             }
         }
         session.progressDelegate = object : GeckoSession.ProgressDelegate {
-            override fun onPageStart(session: GeckoSession, url: String) =
+            override fun onPageStart(session: GeckoSession, url: String) {
+                clearHoverLink()
                 _page.update { it.copy(loading = true, progress = 0) }
+            }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) =
                 _page.update { it.copy(progress = progress) }
@@ -188,6 +193,8 @@ class BrowserSession(
                 perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
                 hasUserGesture: Boolean,
             ) {
+                // Not cleared here: same-document changes (pushState, #anchors) leave the
+                // pointer where it was, and hover.js reports only changes.
                 _page.update { it.copy(url = url.orEmpty(), zoom = site(url)?.let(host::zoomFor) ?: 1f) }
                 host.onChanged(this@BrowserSession)
                 upgradeHome()
@@ -295,6 +302,7 @@ class BrowserSession(
                     when (request.optString("type")) {
                         "openInNewTab" -> if (web) host.onOpenInNewTab(this@BrowserSession, url, request.optBoolean("foreground"))
                         "pageMenu" -> host.onPageMenu(this@BrowserSession, request.optString("selection"), request.optBoolean("editable"))
+                        "hoverLink" -> onHoverLink(request)
                     }
                     return null
                 }
@@ -449,12 +457,51 @@ class BrowserSession(
     fun exitFullScreen() = session.exitFullScreen()
 
     override fun close() {
+        clearHoverLink()
         if (session.isOpen) session.close()
     }
 
     private fun latestState(): String? = sessionState?.toString() ?: savedState
 
+    private val handler = Handler(Looper.getMainLooper())
+    private val linkReports = LinkReports()
+    private val _hoverLinks = MutableStateFlow(LinkReports.Links())
+
+    /** The links under the pointer and focused with the keyboard in this tab's page (hover.js). */
+    val hoverLinks: StateFlow<LinkReports.Links> = _hoverLinks.asStateFlow()
+
+    private var hoverScheduled = false
+    private var hoverAppliedAt = 0L
+    private val applyHover = Runnable {
+        hoverScheduled = false
+        hoverAppliedAt = SystemClock.uptimeMillis()
+        _hoverLinks.value = linkReports.links
+    }
+
+    // Reports apply at most every HOVER_INTERVAL_MS, the latest one winning, so a page cannot
+    // flood the window with them.
+    private fun onHoverLink(request: JSONObject) {
+        val source = if (request.optString("source") == "focus") LinkReports.Source.FOCUS else LinkReports.Source.POINTER
+        val url = if (request.isNull("url")) null else request.optString("url").take(HOVER_MAX_CHARS).ifEmpty { null }
+        if (!linkReports.report(source, url, request.optLong("time"), System.currentTimeMillis())) return
+        if (hoverScheduled) return
+        hoverScheduled = true
+        handler.postDelayed(applyHover, (hoverAppliedAt + HOVER_INTERVAL_MS - SystemClock.uptimeMillis()).coerceAtLeast(0))
+    }
+
+    /**
+     * Forgets the link under the pointer ([LinkReports.Source.POINTER]), the focused one, or
+     * both (null), e.g. when the pointer leaves the page or another page loads.
+     */
+    fun clearHoverLink(source: LinkReports.Source? = null) {
+        linkReports.clear(source, System.currentTimeMillis())
+        _hoverLinks.value = linkReports.links
+    }
+
     private companion object {
+        const val HOVER_INTERVAL_MS = 50L
+        const val HOVER_MAX_CHARS = 4096
+
         // The native app names the extension's scripts talk to; Gecko accepts only letters,
         // digits, underscores and dots in them.
         const val EXTENSION_APP = "linkdesk"
@@ -471,6 +518,7 @@ class BrowserSession(
         restorePending = true
         pendingUrl = state.url
         _page.update { it.copy(crashed = true, loading = false, fullScreen = false) }
+        clearHoverLink()
         host.onProcessGone(this)
     }
 

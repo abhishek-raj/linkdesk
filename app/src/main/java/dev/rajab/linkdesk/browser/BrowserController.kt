@@ -9,6 +9,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.rajab.linkdesk.display.FrameRatePolicy
 import dev.rajab.linkdesk.display.FrameSize
+import dev.rajab.linkdesk.display.PointerSize
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -93,6 +94,22 @@ class BrowserController(private val context: Context) : TabbedWindow.Controller 
     // The window whose selected tab extensions act on, and where their popups and tabs open: the
     // focused window, or the last one focused while the keyboard is on a terminal.
     private var extensionWindow: TabbedWindow? = null
+
+    private val _showLinkAddresses = MutableStateFlow(true)
+    override val showLinkAddresses: StateFlow<Boolean> = _showLinkAddresses.asStateFlow()
+
+    fun setShowLinkAddresses(show: Boolean) {
+        _showLinkAddresses.value = show
+    }
+
+    override var pointerHeightPx: Int = PointerSize.NORMAL.heightPx
+        private set
+
+    /** Draws the pointer [heightPx] tall on every window's screen, at once. */
+    fun setPointerHeight(heightPx: Int) {
+        pointerHeightPx = heightPx
+        windows.forEach { it.screen.setCursorHeight(heightPx) }
+    }
 
     override val places = Places(context)
     private val placesBridge = PlacesBridge(context, places)

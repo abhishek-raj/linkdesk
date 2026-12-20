@@ -8,6 +8,7 @@ import dev.rajab.linkdesk.browser.BrowserSession
 import dev.rajab.linkdesk.browser.BrowserWindows
 import dev.rajab.linkdesk.browser.Download
 import dev.rajab.linkdesk.browser.Extensions
+import dev.rajab.linkdesk.display.PointerSize
 import dev.rajab.linkdesk.desk.DeskItem
 import dev.rajab.linkdesk.desk.DeskState
 import dev.rajab.linkdesk.diagnostics.DiagnosticsReport
@@ -193,6 +194,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun setSaveBattery(enabled: Boolean) = container.settingsRepository.save(settings.value.copy(saveBattery = enabled))
 
     fun setSeveralVideos(enabled: Boolean) = container.settingsRepository.save(settings.value.copy(severalVideos = enabled))
+
+    fun setShowLinkAddresses(enabled: Boolean) = container.settingsRepository.save(settings.value.copy(showLinkAddresses = enabled))
+
+    fun setPointerSize(size: PointerSize) = container.settingsRepository.save(settings.value.copy(pointerSize = size))
 
     fun setNaturalScroll(enabled: Boolean) = container.settingsRepository.save(settings.value.copy(naturalScroll = enabled))
 

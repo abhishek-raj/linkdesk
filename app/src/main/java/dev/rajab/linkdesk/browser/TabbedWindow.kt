@@ -76,6 +76,12 @@ class TabbedWindow(
         /** The bookmarks and history, shared by every window. */
         val places: Places
 
+        /** Whether the address of the link under the pointer shows at the bottom of the page. */
+        val showLinkAddresses: StateFlow<Boolean>
+
+        /** How tall the pointer is drawn, in screen pixels. */
+        val pointerHeightPx: Int
+
         fun onPlacesRequest(request: JSONObject): GeckoResult<Any>
     }
 
@@ -97,6 +103,7 @@ class TabbedWindow(
     val screen = VirtualScreen(context, output, size).apply {
         this.maxFps = maxFps
         setPaused(true)
+        setCursorHeight(controller.pointerHeightPx)
     }
     private val view = BrowserWindow(context, screen.display, this)
     val input = WindowInput(screen) { view.window?.decorView }
@@ -131,6 +138,8 @@ class TabbedWindow(
     fun setShown(isShown: Boolean) {
         val wasShown = shown
         shown = isShown
+        // Its link bubble goes with the window, and does not come back with it.
+        if (!isShown && wasShown) selectedTab?.clearHoverLink()
         // A page whose process went while out of sight comes back when seen.
         if (isShown && !wasShown) selectedTab?.takeIf { it.isCrashed }?.ensureOpen()
         // An extension popup left on a window nobody sees would only swallow the next click.
@@ -304,6 +313,8 @@ class TabbedWindow(
     override fun onCopied(text: String) = controller.clipboard.onCopiedInPage(text)
 
     override val places: Places get() = controller.places
+
+    val showLinkAddresses: StateFlow<Boolean> get() = controller.showLinkAddresses
 
     override fun onPlacesRequest(request: JSONObject): GeckoResult<Any> = controller.onPlacesRequest(request)
 
