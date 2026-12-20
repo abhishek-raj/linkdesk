@@ -282,4 +282,13 @@
     <string name="ext_perm_other">Use “%1$s”</string>
     <string name="ext_data_none">The developer says this extension doesn’t collect data.</string>
     <string name="ext_data_collected">The developer says this extension collects: %1$s</string>
+    <string name="bookmark_add">Bookmark this page (Ctrl+D)</string>
+    <string name="bookmark_remove">Remove this bookmark (Ctrl+D)</string>
+    <string name="library">Bookmarks and history</string>
+    <string name="library_bookmark">Bookmark this page (Ctrl+D)</string>
+    <string name="library_unbookmark">Remove this bookmark (Ctrl+D)</string>
+    <string name="library_bookmarks">Bookmarks (Ctrl+Shift+O)</string>
+    <string name="library_history">History (Ctrl+H)</string>
+    <string name="history_today">Today</string>
+    <string name="history_yesterday">Yesterday</string>
 </resources>

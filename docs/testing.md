@@ -98,42 +98,78 @@ happen; note the step number of anything that does not.
 33. Hold **Left** or a key such as an arrow and do the back gesture: the button or key is
     released (nothing stays held).
 
+## Bookmarks and history
+
+34. New tab (Ctrl+T): the page shows a search box, then (once you have browsed) top sites and
+    recent bookmarks as tiles with site icons, links to all bookmarks and history, and the
+    shortcuts. On the very first start (or after clearing the app's data) the plain home page
+    shows for a moment, then the new-tab page replaces it.
+35. On a web page, Ctrl+D: the star beside the address fills (blue). Again: it empties. The
+    star is grey on the new-tab page. The library button's menu has the same, plus Bookmarks
+    and History. With a window on each monitor showing the same page, the star in the other
+    window follows.
+36. Ctrl+Shift+O: the bookmarks page (in a tab; pressing it again goes to that tab). Search
+    filters as you type; click opens; middle-click and Ctrl+click open a new tab. Edit: change
+    the name, address (http(s) only) and folder, Enter saves, Esc cancels. Delete removes it
+    at once and the status line says so. The other window's bookmarks page shows the change
+    after a reload.
+37. Export…: Android's "save" picker opens on the phone; the file opens in Firefox on a
+    computer with the same bookmarks and folders. Import… a `bookmarks.html` exported by
+    Firefox or Chrome: "Imported N of M" with their folders (nested ones as "Outer / Inner");
+    importing again adds none.
+38. Ctrl+H: the history page, grouped Today / Yesterday / dates, each page once a day, newest
+    first. Search filters; × deletes a page; "Clear last hour" / "Clear today" / "Clear all
+    history" ask first, then clear. "Show older" loads older days without repeating entries,
+    also after visiting one page many times (e.g. reload it 400 times, then "Show older"
+    reaches the days before). Pages visited in either window are there.
+39. Visited links show in the visited colour (e.g. on a search results page, after visiting one).
+    Redirects (e.g. http→https) and error pages do not appear in the history.
+40. Ctrl+L, type part of a visited site's name or address: a list under the address shows
+    matching bookmarks (★) and history, the site you visit most first; ↓/↑ highlight, Enter or a
+    click opens it, Esc closes the list, Enter without a highlight opens what was typed. The
+    same in the window on the other monitor.
+41. Force stop and reopen: bookmarks and history are kept; the new-tab tiles are back.
+42. Typing once each: Ctrl+L, then type `abc` with the captured keyboard, then with the phone's
+    keyboard on the touchpad screen: the address shows "abc", each character once; the same in
+    the find bar (Ctrl+F) and a sign-in dialog. **Copy diagnostics** shows "duplicate keys 0"
+    for each window (a number above 0 means a key reached a window twice and was dropped).
+
 ## Extensions
 
-34. First start (or after clearing the app's data), with the internet on: within a few
+43. First start (or after clearing the app's data), with the internet on: within a few
     seconds the phone's **Extensions** card lists uBlock Origin 1.77.4, and its button
     appears at the right of every window's address bar. No permission question is shown for it.
-35. https://d3ward.github.io/toolz/adblock (or https://adblock-tester.com) scores high; the
+44. https://d3ward.github.io/toolz/adblock (or https://adblock-tester.com) scores high; the
     uBlock Origin button's badge counts what was blocked on the page, per tab.
-36. With a browser window on each monitor: the button on monitor 2 opens uBlock Origin's popup
+45. With a browser window on each monitor: the button on monitor 2 opens uBlock Origin's popup
     under it on monitor 2, for the page shown there (its address and count), not monitor 1's;
     then the one on monitor 1 for monitor 1's page. The power button turns blocking off for
     that site, the gear opens the dashboard in a new tab in that window. Esc, a click beside
     the popup, or the button again closes it.
-37. Phone **Extensions** card → **Get extensions**: addons.mozilla.org opens in a new tab in the
+46. Phone **Extensions** card → **Get extensions**: addons.mozilla.org opens in a new tab in the
     focused window (with no browser open, the browser opens on the focused monitor first).
     https://addons.mozilla.org/firefox/addon/darkreader/ → "Add to Firefox": a dialog "Add
     Dark Reader?" with its icon and permissions (all websites, ...) in that window. Enter
     cancels it; Add is greyed for a second, then adds it. Its button appears in every window;
     its popup turns pages dark.
-38. Add an extension whose button has no popup but which has an options page (many "search by
+47. Add an extension whose button has no popup but which has an options page (many "search by
     image" or "open in ..." extensions): clicking its button runs its action on that window's
     page (no popup); the card's **Options** opens its options page in a tab in the focused window.
-39. With four or more extensions with buttons: two show, then a puzzle-piece button whose menu
+48. With four or more extensions with buttons: two show, then a puzzle-piece button whose menu
     lists the rest (with badges); choosing one opens its popup.
-40. **Extensions** card: switch one off (its button goes, its effect stops after a reload) and
+49. **Extensions** card: switch one off (its button goes, its effect stops after a reload) and
     on again (settings kept); Remove asks first, then removes it. Remove uBlock Origin, force
     stop and reopen: it is not installed again (add it from addons.mozilla.org to get it back).
-41. **Check for updates** says all are up to date (or how many were updated).
-42. A link to a file that is not an extension, or an unsigned .xpi: the unsigned one shows
+50. **Check for updates** says all are up to date (or how many were updated).
+51. A link to a file that is not an extension, or an unsigned .xpi: the unsigned one shows
     "Could not add … Only extensions signed by Mozilla …" once (not twice); other files
     download as before. An .xpi link over plain http is refused ("only from secure (https)
     addresses"). After removing uBlock Origin, its "Add to Firefox" on addons.mozilla.org asks
     like any other extension.
-43. Start adding an extension and, while its question shows, close that window (Ctrl+Shift+W
+52. Start adding an extension and, while its question shows, close that window (Ctrl+Shift+W
     with another window open): nothing hangs; adding it again asks again.
-44. Force stop and reopen: extensions are still there and as switched, nothing asks again.
-45. The built-in extension still works: middle-click / Ctrl+click a link opens a new tab;
+53. Force stop and reopen: extensions are still there and as switched, nothing asks again.
+54. The built-in extension still works: middle-click / Ctrl+click a link opens a new tab;
     Ctrl+plus zooms; right-click on the page shows the menu; Ctrl+C/V in a page.
 
 ## Needs more hardware

@@ -116,8 +116,9 @@ explains Android's "restricted settings" step for apps not installed from Google
    adapter.
 8. To browse instead, choose **Browser** under **On the focused screen** (or tap **Open browser**).
    The monitor shows a browser window, toolbar and page, that the captured keyboard and mouse
-   control; it starts on a home page that shows where the controls are. Type addresses or
-   search words in its address bar; the phone's **Open an address or search** field does the
+   control; new tabs show a page with a search box, top sites, recent bookmarks and the
+   shortcuts. Type addresses or search words in its address bar (matching bookmarks and
+   history show under it, the most visited and recent first; ↓ ↑ and Enter, or a click); the phone's **Open an address or search** field does the
    same from the phone. **Terminal** and **Browser** switch what the focused monitor shows. Desktop
    shortcuts work: Ctrl+L, Alt+←/→ (or the mouse's back and forward buttons), Alt+Home, F5,
    Ctrl+F and F3 to find in the page, and F11 to hide the toolbar. Pages can go fullscreen
@@ -144,6 +145,14 @@ explains Android's "restricted settings" step for apps not installed from Google
    site keeps its zoom. **Copy and paste** with Ctrl+C, Ctrl+X and Ctrl+V share the phone's
    clipboard. **Downloads** are saved to Downloads/LinkDesk and listed on the phone, where
    they can be opened; **file uploads** open the phone's file picker.
+   **Bookmarks and history**: Ctrl+D or the star beside the address bookmarks the page (filled
+   while it is bookmarked) or removes it. The library button next to it, Ctrl+Shift+O and
+   Ctrl+H open the bookmarks and history pages: search, open (middle- or Ctrl+click for a new
+   tab), edit a bookmark's name, address and folder (one level), delete; import and export
+   bookmarks files as Firefox and Chrome write them (`bookmarks.html`), through Android's file
+   picker on the phone. History is grouped by day, with delete and "clear last hour / today /
+   all"; 90 days are kept, and visited links show as visited. Every window shares the same
+   bookmarks and history.
    **Extensions** are Firefox extensions from addons.mozilla.org; uBlock Origin comes
    preinstalled as the ad blocker. "Add to Firefox" (or any link to a signed `.xpi` over https)
    asks first on the monitor, Firefox-style, listing what the extension may do (Enter cancels;
@@ -221,7 +230,7 @@ external keyboard/mouse ─▶ InputCaptureService ─▶ SessionManager ─▶ 
 | `display` | Frame sinks (preview, screenshot, switchable outputs), monitor number cards, the pointer and its shapes |
 | `desk` | What each monitor shows, keyboard focus, the pointer across monitors, saved layouts |
 | `screen` | A private virtual display at the monitor's size, its frame copy and pointer, and input injection into its window |
-| `browser` | GeckoView runtime and page, the browser window shown on the virtual display, desktop profile, extensions (install dialogs, toolbar buttons, popups, bundled uBlock Origin) |
+| `browser` | GeckoView runtime and page, the browser window shown on the virtual display, desktop profile, extensions (install dialogs, toolbar buttons, popups, bundled uBlock Origin), bookmarks and history (`Places`, address suggestions) |
 | `displaylink` | USB permission and adapters, every monitor (detection, EDID identity, modes, on/off), frame output |
 | `app/src/main/cpp` | JNI bridge to DisplayLink Direct, libusb build, USB workarounds for non-rooted Android |
 | `ui` | Compose settings screen and preview |
@@ -283,6 +292,18 @@ Design notes:
   mouse, so the toolbar and tab strip keep the arrow. Each tab keeps the last shape its page
   asked for, for when it is shown again. Each monitor draws the shape of the window it shows;
   terminals show the arrow.
+- **Bookmarks and history:** the browser's own pages (new tab, bookmarks, history) are HTML
+  pages in the built-in extension (`assets/linkdesk/extension/pages`), so they work like any
+  page with the pointer and keyboard; they ask the app for bookmarks and history over the
+  extension's native messaging, answered as JSON text. Bookmarks and history are in one small
+  SQLite database (`Places`) shared by every window, read and written on a background thread;
+  Gecko's history delegate records top-level visits to http(s) pages (no redirects or errors)
+  and answers `:visited`. Visits older than 90 days, or beyond the newest 100,000, are dropped
+  when the browser starts; suggestions and top sites rank pages by frecency (recent visits
+  count more, bookmarks get a bonus).
+- **Browser text fields:** the address, find and dialog fields take key events only (no input
+  connection), so the phone's keyboard app can never type into them as well, and a key event
+  that reaches a window twice is dropped (counted in diagnostics as duplicate keys).
 - **Tabs and windows:** each tab is a GeckoSession; each window has its own virtual display,
   pointer and tab strip, so each monitor can show its own window. Only the selected tab of each
   window shown on a monitor is active; windows on no monitor have their displays paused. Restored tabs
@@ -358,6 +379,9 @@ http and https addresses they send, and pastes only on the user's own Ctrl+V or 
 Text a page copies with `navigator.clipboard.writeText` (copy buttons) is passed on only right
 after the user's own click or key press.
 It is installed from the app's own files, never downloaded.
+Its pages folder holds the browser's own pages (new tab, bookmarks, history); only they may
+read and change bookmarks and history: the app checks that a request comes from the
+extension's own `pages/` (not a content script in a web page) before answering.
 
 **Extensions.** Extensions install only when signed by Mozilla (Gecko's release-channel rule),
 only from https addresses, and only after the user agrees to the permissions shown, in a dialog
@@ -379,7 +403,8 @@ SHA-256 `5ffd52b863d5a02a639423e90252f7a7f8866c5599e360970f4d1f69dfc4b74a`.
 **Saved tabs.** To restore windows and tabs, each tab's address, title and Gecko's saved state
 (history, scroll position and form data typed into pages) are kept in
 `browser-session.json` in the app's private storage, which other apps cannot read. Closing
-tabs removes them from it.
+tabs removes them from it. Bookmarks and the last 90 days of history are kept in `places.db`,
+also in private storage; the history page clears it.
 
 **To do before a public release:**
 

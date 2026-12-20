@@ -617,7 +617,7 @@ internal class PromptHost(
         setOnClickListener { onClick() }
     }
 
-    private fun textField(value: String, password: Boolean) = EditText(context).apply {
+    private fun textField(value: String, password: Boolean) = BrowserEditText(context).apply {
         setText(value)
         isSingleLine = true
         showSoftInputOnFocus = false

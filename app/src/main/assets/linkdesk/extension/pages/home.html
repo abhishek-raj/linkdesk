@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>New tab</title>
+<link rel="stylesheet" href="pages.css">
+<style>
+  main { padding-top: 7vh; }
+  form { display: flex; gap: 10px; margin-bottom: 32px; }
+  form input[type=search] { flex: 1; font-size: 17px; padding: 12px 18px; border-radius: 24px; }
+  form button { border-radius: 24px; padding: 0 22px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .tile { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 10px;
+          border-radius: 12px; background: #28292c; color: #e8eaed; text-align: center; }
+  .tile:hover, .tile:focus { background: #35363a; text-decoration: none; outline: none; }
+  .tile .icon, .tile .letter { width: 32px; height: 32px; font-size: 16px; }
+  .tile span.name { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  .links { display: flex; gap: 18px; margin-top: 32px; }
+  .keys { display: grid; grid-template-columns: max-content 1fr; gap: 6px 24px; margin: 0; }
+  dt { font-family: monospace; color: #8ab4f8; }
+  dd { margin: 0; color: #bdc1c6; }
+</style>
+</head>
+<body>
+<main>
+  <form action="https://duckduckgo.com/" method="get">
+    <input type="search" name="q" placeholder="Search the web" aria-label="Search the web">
+    <button type="submit" class="primary">Search</button>
+  </form>
+
+  <section id="top" hidden>
+    <h2>Top sites</h2>
+    <div class="tiles" id="topSites"></div>
+  </section>
+
+  <section id="recent" hidden>
+    <h2>Recent bookmarks</h2>
+    <div class="tiles" id="bookmarks"></div>
+  </section>
+
+  <div class="links">
+    <a href="bookmarks.html">All bookmarks (Ctrl+Shift+O)</a>
+    <a href="history.html">History (Ctrl+H)</a>
+  </div>
+
+  <h2>Shortcuts</h2>
+  <dl class="keys">
+    <dt>Ctrl+L</dt><dd>Type an address or words to search for; matching bookmarks and history show below it</dd>
+    <dt>Ctrl+T, Ctrl+W, Ctrl+Tab</dt><dd>New tab, close tab, next tab; Ctrl+Shift+T reopens a closed one</dd>
+    <dt>Ctrl+D</dt><dd>Bookmark this page, or remove its bookmark (the star beside the address)</dd>
+    <dt>Ctrl+F</dt><dd>Find in the page; Enter or F3 for the next match</dd>
+    <dt>Alt+← / →, F5</dt><dd>Back, forward, reload</dd>
+    <dt>F11, Esc</dt><dd>Hide or show the toolbar; leave fullscreen, close the find bar or a dialog</dd>
+    <dt>Ctrl+N, Ctrl+Alt+← / →</dt><dd>Open a new window, switch between windows</dd>
+    <dt>Alt+Home</dt><dd>Come back to this page</dd>
+    <dt>Middle-click, Ctrl+click</dt><dd>Open a link in a new tab</dd>
+    <dt>Ctrl+Alt+Esc</dt><dd>Give the keyboard and mouse back to the phone, and take them again</dd>
+  </dl>
+</main>
+<script src="places.js"></script>
+<script src="home.js"></script>
+<script src="../links.js"></script>
+<script src="../clipboard.js"></script>
+</body>
+</html>

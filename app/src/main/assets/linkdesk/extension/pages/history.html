@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>History</title>
+<link rel="stylesheet" href="pages.css">
+</head>
+<body>
+<main>
+  <h1>History</h1>
+  <div class="bar">
+    <input type="search" id="search" placeholder="Search history" aria-label="Search history" autofocus>
+    <button data-range="hour">Clear last hour</button>
+    <button data-range="today">Clear today</button>
+    <button data-range="all">Clear all history</button>
+  </div>
+  <p class="status" id="status" role="status"></p>
+  <div id="list"></div>
+  <p><button id="more" hidden>Show older</button></p>
+</main>
+<script src="places.js"></script>
+<script src="history.js"></script>
+<script src="../links.js"></script>
+<script src="../clipboard.js"></script>
+</body>
+</html>

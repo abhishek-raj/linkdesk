@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.util.TypedValue
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -36,4 +39,14 @@ internal fun iconButton(context: Context, icon: Int, onClick: () -> Unit) = Imag
     setOnClickListener { onClick() }
     // Keyboard focus stays on the page or a text field.
     isFocusable = false
+}
+
+/**
+ * A text field of the browser's own (address, find, dialogs), typed into only with key events
+ * from WindowInput (the captured keyboard, or the phone's keyboard on the touchpad screen). It
+ * offers no input connection, so no input method can also put the typed text in, which would
+ * type every key twice.
+ */
+internal class BrowserEditText(context: Context) : EditText(context) {
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? = null
 }

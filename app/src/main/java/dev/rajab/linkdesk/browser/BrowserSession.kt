@@ -79,6 +79,12 @@ class BrowserSession(
         /** Text was copied or cut in this tab's page. */
         fun onCopied(text: String)
 
+        /** The bookmarks and history, shared by every window. */
+        val places: Places
+
+        /** A request from one of the browser's own pages (home, bookmarks, history). */
+        fun onPlacesRequest(request: JSONObject): GeckoResult<Any>
+
         /** The page in [tab] changed the pointer's shape. */
         fun onPointerIconChange(tab: BrowserSession)
 
@@ -137,6 +143,7 @@ class BrowserSession(
 
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 _page.update { it.copy(title = title.orEmpty()) }
+                page.value.url.takeIf(VisitFilter::isWeb)?.let { host.places.setTitle(it, title.orEmpty()) }
                 host.onChanged(this@BrowserSession)
             }
 
@@ -183,6 +190,7 @@ class BrowserSession(
             ) {
                 _page.update { it.copy(url = url.orEmpty(), zoom = site(url)?.let(host::zoomFor) ?: 1f) }
                 host.onChanged(this@BrowserSession)
+                upgradeHome()
             }
 
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) =
@@ -201,6 +209,20 @@ class BrowserSession(
             // still refuses windows the user did not ask for.
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> =
                 GeckoResult.fromValue(host.onNewTab(this@BrowserSession).session)
+        }
+        session.historyDelegate = object : GeckoSession.HistoryDelegate {
+            override fun onVisited(session: GeckoSession, url: String, lastVisitedURL: String?, flags: Int): GeckoResult<Boolean> {
+                val record = VisitFilter.shouldRecord(url, flags)
+                if (record) host.places.recordVisit(url)
+                return GeckoResult.fromValue(record)
+            }
+
+            // For :visited link colours.
+            override fun getVisited(session: GeckoSession, urls: Array<String>): GeckoResult<BooleanArray> {
+                val result = GeckoResult<BooleanArray>()
+                host.places.visited(urls.toList()) { result.complete(it) }
+                return result
+            }
         }
         // Text fields are typed into with the external keyboard; never raise the phone's keyboard.
         session.textInput.setDelegate(object : GeckoSession.TextInputDelegate {})
@@ -228,6 +250,15 @@ class BrowserSession(
         )
     }
 
+    /** The plain home page of the first start becomes the full one once that is ready, in place. */
+    fun upgradeHome() {
+        if (!session.isOpen || page.value.url != BrowserHome.FALLBACK_URI || BrowserHome.pagesBase == null) return
+        session.load(GeckoSession.Loader().uri(BrowserHome.URI).flags(GeckoSession.LOAD_FLAGS_REPLACE_HISTORY))
+    }
+
+    private fun isOwnPage(sender: WebExtension.MessageSender): Boolean =
+        sender.environmentType == WebExtension.MessageSender.ENV_TYPE_EXTENSION && BrowserHome.pagesBase?.let { sender.url.startsWith(it) } == true
+
     /** [extension] was removed or turned off. */
     fun detachExtension(extension: WebExtension) {
         session.webExtensionController.setActionDelegate(extension, null)
@@ -254,6 +285,10 @@ class BrowserSession(
             object : WebExtension.MessageDelegate {
                 override fun onMessage(nativeApp: String, message: Any, sender: WebExtension.MessageSender): GeckoResult<Any>? {
                     val request = message as? JSONObject ?: return null
+                    // Only the browser's own pages may read and change bookmarks and history.
+                    if (request.optString("type") == "places") {
+                        return if (isOwnPage(sender)) host.onPlacesRequest(request) else null
+                    }
                     val url = request.optString("url")
                     // Only web addresses: pages must not get other schemes opened this way.
                     val web = url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)

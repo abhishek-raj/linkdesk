@@ -5,7 +5,10 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
+import android.util.Log
 import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
@@ -59,6 +62,16 @@ class BrowserWindow(
     private lateinit var back: ImageButton
     private lateinit var forward: ImageButton
     private lateinit var address: EditText
+    private lateinit var star: ImageButton
+    private lateinit var suggestions: AddressSuggestions
+
+    // While the app, not the user, changes the address text: no suggestions for that.
+    private var settingAddress = false
+    private var suggestionRequest = 0
+
+    // The address the star shows the bookmark state of, and whether it is bookmarked.
+    private var starUrl: String? = null
+    private var starred = false
     private lateinit var page: GeckoView
 
     // The tab strip, toolbar row and loading bar; hidden together in fullscreen.
@@ -140,7 +153,7 @@ class BrowserWindow(
         back = iconButton(context, R.drawable.ic_browser_back) { tab?.goBack() }
         forward = iconButton(context, R.drawable.ic_browser_forward) { tab?.goForward() }
         val reload = iconButton(context, R.drawable.ic_browser_reload) { tab?.reload() }
-        address = EditText(context).apply {
+        address = BrowserEditText(context).apply {
             isSingleLine = true
             inputType = InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
@@ -150,12 +163,31 @@ class BrowserWindow(
             setTextSize(TypedValue.COMPLEX_UNIT_PX, BrowserStyle.TEXT_PX)
             setOnEditorActionListener { _, _, event ->
                 if (event == null || event.action == KeyEvent.ACTION_DOWN) {
+                    suggestions.hide()
                     owner.open(text.toString())
                     focusPage()
                 }
                 true
             }
+            addTextChangedListener(
+                object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+
+                    override fun afterTextChanged(s: Editable?) = suggest(s?.toString().orEmpty())
+                },
+            )
+            setOnFocusChangeListener { _, focused -> if (!focused) suggestions.hide() }
         }
+        star = iconButton(context, R.drawable.ic_browser_star_border) { toggleBookmark() }.apply {
+            contentDescription = context.getString(R.string.bookmark_add)
+            tooltipText = context.getString(R.string.bookmark_add)
+        }
+        val library = iconButton(context, R.drawable.ic_browser_library) {}
+        library.contentDescription = context.getString(R.string.library)
+        library.tooltipText = context.getString(R.string.library)
+        library.setOnClickListener { showLibraryMenu(library) }
         // Page zoom: − and +, and the level, which goes back to 100% when clicked.
         zoomLabel = zoomButton("100%") { tab?.resetZoom() }.apply { minWidth = ZOOM_LABEL_WIDTH_PX }
         val zoomOut = zoomButton("−") { tab?.zoomStep(-1) }
@@ -172,6 +204,8 @@ class BrowserWindow(
             addView(forward)
             addView(reload)
             addView(address, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(star)
+            addView(library)
             addView(zoomOut, LinearLayout.LayoutParams(BrowserStyle.BUTTON_SIZE_PX, LinearLayout.LayoutParams.MATCH_PARENT))
             addView(zoomLabel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT))
             addView(zoomIn, LinearLayout.LayoutParams(BrowserStyle.BUTTON_SIZE_PX, LinearLayout.LayoutParams.MATCH_PARENT))
@@ -220,6 +254,11 @@ class BrowserWindow(
         }
         val menuLayer = FrameLayout(context)
         contextMenu = ContextMenu(context, menuLayer, onClosed = ::focusPage)
+        val suggestionLayer = FrameLayout(context)
+        suggestions = AddressSuggestions(context, suggestionLayer) { url ->
+            owner.open(url)
+            focusPage()
+        }
         // A texture rather than a surface, so it shows above the page, which is a surface.
         popupView = GeckoView(context).apply {
             setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
@@ -237,6 +276,7 @@ class BrowserWindow(
         setContentView(
             FrameLayout(context).apply {
                 addView(column)
+                addView(suggestionLayer)
                 addView(menuLayer)
                 addView(popupLayer)
                 addView(dialogLayer)
@@ -274,6 +314,12 @@ class BrowserWindow(
                     .collect { (labels, selected, label) -> tabStrip.update(labels, selected, label) }
             }
             launch { owner.downloads.downloads.collect(::showDownloads) }
+            launch {
+                owner.places.bookmarksChanged.collect {
+                    starUrl = null
+                    updateStar()
+                }
+            }
         }
         observeTab()
     }
@@ -481,15 +527,41 @@ class BrowserWindow(
         findBar.finder = newTab?.session?.finder
         if (newTab != null) page.setSession(newTab.session) else page.releaseSession()
         page.pointerIcon = newTab?.pointerIcon
-        address.setText(BrowserHome.displayed(newTab?.page?.value?.url.orEmpty()))
+        suggestions.hide()
+        setAddress(BrowserHome.displayed(newTab?.page?.value?.url.orEmpty()))
+        updateStar()
         observeTab()
         focusPage()
     }
 
+    // The key event handled last, to drop the same event arriving a second time.
+    private var lastKey: KeyEvent? = null
+    var duplicateKeys = 0
+        private set
+
+    @Suppress("DEPRECATION") // KeyEvent.characters, for "multiple" events
+    private fun isDuplicate(event: KeyEvent): Boolean {
+        val last = lastKey
+        lastKey = KeyEvent(event)
+        return last != null && last.action == event.action && last.keyCode == event.keyCode &&
+            last.downTime == event.downTime && last.eventTime == event.eventTime &&
+            last.repeatCount == event.repeatCount && last.deviceId == event.deviceId &&
+            last.scanCode == event.scanCode && last.metaState == event.metaState &&
+            // Text typed as one "multiple" event (e.g. emoji) differs only in its characters.
+            last.characters == event.characters
+    }
+
     /** Browser shortcuts as on desktop browsers, handled before the page sees the key. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Each key once, however it arrives: a press reaching the window twice would type twice.
+        if (isDuplicate(event)) {
+            duplicateKeys++
+            Log.w(TAG, "Dropped a repeated delivery of ${KeyEvent.keyCodeToString(event.keyCode)}", Throwable("delivered from"))
+            return true
+        }
         // An open dialog or menu takes the keyboard; shortcuts and the page wait until it closes.
         if (::contextMenu.isInitialized && contextMenu.isShowing) return contextMenu.onKey(event)
+        if (::suggestions.isInitialized && address.hasFocus() && suggestions.onKey(event)) return true
         // The popup takes the keyboard; Esc closes it.
         if (popup != null) {
             if (event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
@@ -518,14 +590,84 @@ class BrowserWindow(
         } else {
             "not created"
         }
-        return "window: toolbar $toolbarState (F11 hidden=$toolbarHidden, page fullscreen=" +
+        return "window: toolbar $toolbarState, duplicate keys $duplicateKeys (F11 hidden=$toolbarHidden, page fullscreen=" +
             "${tab?.page?.value?.fullScreen}) | function keys $functionKeysSeen | shortcuts $shortcutsHandled" +
             " | page=${tab?.page?.value}"
     }
 
     /** Gives keyboard focus back to the page, e.g. after a dialog closes. */
     fun focusPage() {
+        if (::suggestions.isInitialized) suggestions.hide()
         page.requestFocus()
+    }
+
+    private fun setAddress(text: String) {
+        settingAddress = true
+        address.setText(text)
+        settingAddress = false
+    }
+
+    // What the user typed: matching bookmarks and history, newest answer only.
+    private fun suggest(text: String) {
+        if (settingAddress || !address.hasFocus()) return
+        val request = ++suggestionRequest
+        if (text.isBlank()) return suggestions.hide()
+        owner.places.suggest(text) { found ->
+            if (request == suggestionRequest && address.hasFocus()) suggestions.show(found, address)
+        }
+    }
+
+    /** Ctrl+D and the star: bookmarks the page shown, or removes its bookmark. */
+    private fun toggleBookmark() {
+        val shown = tab ?: return
+        val state = shown.page.value
+        if (!VisitFilter.isWeb(state.url)) return
+        owner.places.toggleBookmark(state.url, state.title) { bookmarked ->
+            if (tab?.page?.value?.url == state.url) showStar(state.url, bookmarked)
+        }
+    }
+
+    // Filled while the page shown is bookmarked; greyed out on pages that cannot be.
+    private fun updateStar() {
+        if (!::star.isInitialized) return
+        val url = tab?.page?.value?.url.orEmpty()
+        if (url == starUrl) return
+        starUrl = url
+        if (!VisitFilter.isWeb(url)) return showStar(url, bookmarked = false, enabled = false)
+        owner.places.isBookmarked(url) { bookmarked -> if (starUrl == url) showStar(url, bookmarked) }
+    }
+
+    private fun showStar(url: String, bookmarked: Boolean, enabled: Boolean = true) {
+        starUrl = url
+        starred = bookmarked
+        star.isEnabled = enabled
+        star.setImageResource(if (bookmarked) R.drawable.ic_browser_star else R.drawable.ic_browser_star_border)
+        star.imageTintList = if (bookmarked) ColorStateList.valueOf(BrowserStyle.ACCENT_COLOR) else iconTint()
+        val label = context.getString(if (bookmarked) R.string.bookmark_remove else R.string.bookmark_add)
+        star.contentDescription = label
+        star.tooltipText = label
+    }
+
+    private fun iconTint() = ColorStateList(
+        arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+        intArrayOf(BrowserStyle.DISABLED_ICON_COLOR, Color.WHITE),
+    )
+
+    /** The library button: bookmark this page, the bookmarks, the history. */
+    private fun showLibraryMenu(anchor: View) {
+        if (!::contextMenu.isInitialized) return
+        closeExtensionPopup()
+        val url = tab?.page?.value?.url.orEmpty()
+        val ready = BrowserHome.pagesBase != null
+        val items = listOf(
+            ContextMenu.Item(context.getString(if (starred) R.string.library_unbookmark else R.string.library_bookmark), enabled = VisitFilter.isWeb(url)) { toggleBookmark() },
+            null,
+            ContextMenu.Item(context.getString(R.string.library_bookmarks), enabled = ready) { owner.openOwnPage(BrowserHome.BOOKMARKS) },
+            ContextMenu.Item(context.getString(R.string.library_history), enabled = ready) { owner.openOwnPage(BrowserHome.HISTORY) },
+        )
+        val at = IntArray(2)
+        anchor.getLocationInWindow(at)
+        contextMenu.show(items, at[0].toFloat(), (at[1] + anchor.height).toFloat())
     }
 
     fun focusAddress() {
@@ -556,7 +698,8 @@ class BrowserWindow(
                 back.isEnabled = state.canGoBack
                 forward.isEnabled = state.canGoForward
                 // Never overwrite what the user is typing.
-                if (!address.hasFocus()) address.setText(BrowserHome.displayed(state.url))
+                if (!address.hasFocus()) setAddress(BrowserHome.displayed(state.url))
+                updateStar()
             }
         }
     }
@@ -611,11 +754,15 @@ class BrowserWindow(
             alt && key == KeyEvent.KEYCODE_MOVE_HOME -> once { tab?.goHome() }
             key == KeyEvent.KEYCODE_F5 || (ctrl && key == KeyEvent.KEYCODE_R) -> once { tab?.reload() }
             ctrl && key == KeyEvent.KEYCODE_F -> once { findBar.open() }
+            // Bookmarks and history.
+            ctrl && !shift && key == KeyEvent.KEYCODE_D -> once { toggleBookmark() }
+            ctrl && shift && key == KeyEvent.KEYCODE_O -> once { owner.openOwnPage(BrowserHome.BOOKMARKS) }
+            ctrl && !shift && key == KeyEvent.KEYCODE_H -> once { owner.openOwnPage(BrowserHome.HISTORY) }
             key == KeyEvent.KEYCODE_F3 || (ctrl && key == KeyEvent.KEYCODE_G) -> findBar.findNext(backwards = shift)
             key == KeyEvent.KEYCODE_ESCAPE && findBar.isOpen -> once { findBar.close() }
             key == KeyEvent.KEYCODE_ESCAPE && page?.fullScreen == true -> once { tab?.exitFullScreen() }
             key == KeyEvent.KEYCODE_ESCAPE && address.hasFocus() -> once {
-                address.setText(BrowserHome.displayed(page?.url.orEmpty()))
+                setAddress(BrowserHome.displayed(page?.url.orEmpty()))
                 focusPage()
             }
             key == KeyEvent.KEYCODE_F11 -> once {
@@ -772,6 +919,7 @@ class BrowserWindow(
     }
 
     private companion object {
+        const val TAG = "BrowserWindow"
         const val PROGRESS_HEIGHT_PX = 3
         const val DOWNLOAD_BAR_SHOWN_MS = 6000L
         const val SEARCH_LABEL_CHARS = 24

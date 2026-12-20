@@ -28,7 +28,7 @@ internal class FindBar(context: Context, private val onClosed: () -> Unit) : Lin
             value?.displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL or GeckoSession.FINDER_DISPLAY_DRAW_LINK_OUTLINE
         }
 
-    private val field = EditText(context)
+    private val field = BrowserEditText(context)
     private val matches = TextView(context)
 
     // Results of earlier searches can arrive after newer ones; only the latest is shown.

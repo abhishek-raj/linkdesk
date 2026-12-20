@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>Bookmarks</title>
+<link rel="stylesheet" href="pages.css">
+</head>
+<body>
+<main>
+  <h1>Bookmarks</h1>
+  <div class="bar">
+    <input type="search" id="search" placeholder="Search bookmarks" aria-label="Search bookmarks" autofocus>
+    <button id="import">Import…</button>
+    <button id="export">Export…</button>
+  </div>
+  <p class="status" id="status" role="status"></p>
+  <div id="list"></div>
+  <datalist id="folders"></datalist>
+</main>
+<script src="places.js"></script>
+<script src="bookmarks.js"></script>
+<script src="../links.js"></script>
+<script src="../clipboard.js"></script>
+</body>
+</html>

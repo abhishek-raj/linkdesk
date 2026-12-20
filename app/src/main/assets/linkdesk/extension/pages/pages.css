@@ -1,0 +1,35 @@
+/* LinkDesk's own pages: home, bookmarks, history. Dark, like the browser's toolbar. */
+:root { color-scheme: dark; }
+body { font: 15px/1.5 system-ui, sans-serif; margin: 0; background: #1b1b1f; color: #e8eaed;
+       display: flex; justify-content: center; }
+main { width: min(960px, 92vw); padding: 5vh 0 48px; }
+h1 { font-size: 28px; font-weight: 600; margin: 0 0 18px; }
+h2 { font-size: 18px; font-weight: 600; margin: 28px 0 12px; }
+a { color: #8ab4f8; text-decoration: none; }
+a:hover { text-decoration: underline; }
+input[type=search], input[type=text], input[type=url] {
+  font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid #5f6368;
+  background: #303134; color: inherit; outline: none; }
+input:focus { border-color: #8ab4f8; }
+button { font: inherit; padding: 6px 16px; border-radius: 8px; border: 1px solid #5f6368;
+         background: #303134; color: #e8eaed; cursor: pointer; }
+button:hover, button:focus { border-color: #8ab4f8; outline: none; }
+button.primary { background: #8ab4f8; color: #202124; border-color: #8ab4f8; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 18px; }
+.bar input[type=search] { flex: 1; min-width: 240px; }
+.status { color: #bdc1c6; min-height: 1.5em; margin: 0 0 8px; }
+.empty { color: #9aa0a6; }
+.list { list-style: none; margin: 0; padding: 0; }
+.row { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 8px; }
+.row:hover, .row:focus-within { background: #28292c; }
+.row .text { flex: 1; min-width: 0; }
+.row .title, .row .url { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .url, .row .time { color: #9aa0a6; font-size: 13px; }
+.row .time { width: 64px; flex: none; }
+.row button { padding: 2px 10px; }
+.icon, .letter { width: 20px; height: 20px; flex: none; border-radius: 4px; }
+.letter { display: inline-flex; align-items: center; justify-content: center; background: #3c4043;
+          color: #e8eaed; font-size: 12px; font-weight: 600; text-transform: uppercase; }
+.edit { display: grid; grid-template-columns: max-content 1fr; gap: 8px 12px; align-items: center;
+        flex: 1; padding: 6px 0; }
+.edit .buttons { grid-column: 2; display: flex; gap: 8px; }
