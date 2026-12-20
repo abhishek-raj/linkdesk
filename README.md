@@ -205,7 +205,7 @@ external keyboard/mouse ─▶ InputCaptureService ─▶ SessionManager ─▶ 
 | `terminal` | `RemoteTerminal` (emulator, rendering, I/O threads), key encoding, mouse reporting |
 | `input` | Accessibility capture service, on-screen touchpad and keyboard, pointer tracking, key routing, capture state |
 | `session` | The terminals' SSH sessions and their lifecycles, outliving the activity |
-| `display` | Frame sinks (preview, screenshot, switchable outputs), monitor number cards |
+| `display` | Frame sinks (preview, screenshot, switchable outputs), monitor number cards, the pointer and its shapes |
 | `desk` | What each monitor shows, keyboard focus, the pointer across monitors, saved layouts |
 | `screen` | A private virtual display at the monitor's size, its frame copy and pointer, and input injection into its window |
 | `browser` | GeckoView runtime and page, the browser window shown on the virtual display, desktop profile |
@@ -261,7 +261,15 @@ Design notes:
   LinkDesk copies each frame, draws the pointer and sends it to the monitor. Captured input
   is injected into that window as a real mouse and keyboard would be. A desktop profile
   makes pages see a mouse with hover, no touchscreen, the monitor's screen size and one CSS
-  pixel per monitor pixel, so sites use their desktop layouts.
+  pixel per monitor pixel, so sites use their desktop layouts. Pages lay out exactly as wide
+  as the window, as on desktop Firefox: meta viewport tags are ignored.
+- **Pointer shapes:** on a browser window the pointer takes the shape the page asks for (hand,
+  text beam, resize arrows, grab, progress, not-allowed, crosshair, zoom and more), drawn with
+  its hotspot where the pointer is. Gecko sets a pointer icon on its view, and after each
+  pointer event the window's views are asked which icon shows there, as Android does for a real
+  mouse, so the toolbar and tab strip keep the arrow. Each tab keeps the last shape its page
+  asked for, for when it is shown again. Each monitor draws the shape of the window it shows;
+  terminals show the arrow.
 - **Tabs and windows:** each tab is a GeckoSession; each window has its own virtual display,
   pointer and tab strip, so each monitor can show its own window. Only the selected tab of each
   window shown on a monitor is active; windows on no monitor have their displays paused. Restored tabs
@@ -291,8 +299,8 @@ inherits:
 
 **What LinkDesk changes.** `DesktopProfile` sets a few engine preferences so pages treat the
 monitor as a desktop screen: pointer capabilities (`ui.primaryPointerCapabilities`,
-`ui.allPointerCapabilities`), touch events off, classic scrollbars, display density, screen
-size, and mobile auto-zoom off. None of them relaxes a security check. They are written to a
+`ui.allPointerCapabilities`), touch events off, meta viewport off (`dom.meta-viewport.enabled`),
+classic scrollbars, display density, screen size, and mobile auto-zoom off. None of them relaxes a security check. They are written to a
 file in app-private storage that GeckoView reads at startup; nothing else is read from it.
 
 **Settings.** Each site runs in its own content process (site isolation, `fissionEnabled`).
@@ -463,7 +471,9 @@ the old version's service attached after an update.
   disallowed again yet, short of clearing LinkDesk's data. Page zoom scales the page with CSS, so a few sites lay out differently than
   in Firefox. Android only lets the app read the phone's clipboard while LinkDesk is in front,
   so text copied in another app reaches the browser once LinkDesk has been opened again. The
-  monitor size reported to pages applies after restarting the app.
+  monitor size reported to pages applies after restarting the app. Pages' own cursor images
+  (`cursor: url(...)`) show as the arrow, and the progress cursor's spinner does not turn
+  (Gecko reports `wait` and `progress` alike, as an arrow with a spinner).
 
 ## License
 

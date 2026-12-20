@@ -56,32 +56,46 @@ happen; note the step number of anything that does not.
 
 ## Browser
 
-22. Right-click a page, a link, an image and selected text: each gives a normal-width menu.
-23. Copy with a site's copy button (e.g. a GitHub code block), then **Ctrl+V** into a field: the
+22. Cursor shapes, with the point that clicks where it should be: a hand over links (its
+    fingertip clicks), a text beam over text and in text fields (its centre), the arrow over the
+    tab strip and toolbar even right after leaving a link, and over plain page background.
+    https://developer.mozilla.org/en-US/docs/Web/CSS/cursor has a table to hover over every
+    value: resize arrows, move, grab/grabbing, crosshair, help, not-allowed, progress/wait,
+    copy, alias, context-menu, cell, zoom-in/out, vertical-text; `none` hides the pointer; a
+    `url(...)` image shows the arrow. A cursor that changes under a still pointer changes
+    without moving. Switch tabs with Ctrl+Tab while over a link: each tab shows its own shape.
+    With a browser window on each monitor, move from a link on one to the other: each monitor
+    draws its own window's shape; over a terminal the pointer is the arrow. No cursor trails.
+23. Open `data:text/html,<body onload="setInterval(()=>document.body.textContent=[innerWidth,screen.width],300)">`
+    and a site with a `width=device-width` meta viewport: innerWidth follows the window's width
+    (no 980-pixel layout on a narrow monitor such as 800 × 600); pages fit without sideways
+    scrolling.
+24. Right-click a page, a link, an image and selected text: each gives a normal-width menu.
+25. Copy with a site's copy button (e.g. a GitHub code block), then **Ctrl+V** into a field: the
     text is pasted; it is also on the phone's clipboard. Text copied on the phone pastes into
     a page with Ctrl+V. Logcat shows no `connectNative` type error.
-24. Paste into a code editor (github.dev) or Google Docs: the text appears.
-25. **Ctrl+wheel** to zoom, go to another page and back: the zoom is kept.
-26. Download a file: it is listed on the phone and opens from there. Upload a file on a site:
+26. Paste into a code editor (github.dev) or Google Docs: the text appears.
+27. **Ctrl+wheel** to zoom, go to another page and back: the zoom is kept.
+28. Download a file: it is listed on the phone and opens from there. Upload a file on a site:
     the phone's file picker opens.
-27. Optional: "Sign in with Google" on a site: the popup closes by itself when done.
-28. Crashed tab: open a page, then a second tab with `about:crashcontent` (Gecko's test page
+29. Optional: "Sign in with Google" on a site: the popup closes by itself when done.
+30. Crashed tab: open a page, then a second tab with `about:crashcontent` (Gecko's test page
     that crashes its page process). The tab reopens by itself once; if it crashes again within
     30 seconds it stays ⚠ with a blank page. Reload (toolbar, F5 or Ctrl+R) then reopens it, as
     selecting another tab and back does; so do typing an address, Alt+Home, or closing another
     tab beside it. Back goes to the earlier page. A window on no monitor whose tab crashed
     reopens it when put on a monitor; tabs Android ended in the background (many heavy tabs)
     show ⚠ and reopen when selected.
-29. Ctrl+T, type an address and press Enter, then force stop LinkDesk within a second and
+31. Ctrl+T, type an address and press Enter, then force stop LinkDesk within a second and
     reopen it: the new tab comes back with that address, not blank.
 
 ## Touchpad screen
 
-30. **Open touchpad and keyboard**. Swipe in from the phone's left or right edge
+32. **Open touchpad and keyboard**. Swipe in from the phone's left or right edge
     across the touchpad (the back gesture), short and quick like a tap: no click on the monitor.
     Tap, then tap again and hold to drag; while dragging, do the back gesture: the drag is let
     go, with no extra click. Normal taps, two-finger taps and drags still work.
-31. Hold **Left** or a key such as an arrow and do the back gesture: the button or key is
+33. Hold **Left** or a key such as an arrow and do the back gesture: the button or key is
     released (nothing stays held).
 
 ## Needs more hardware

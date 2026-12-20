@@ -1,5 +1,6 @@
 package dev.rajab.linkdesk.browser
 
+import android.view.PointerIcon
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -75,6 +76,9 @@ class BrowserSession(
         /** Text was copied or cut in this tab's page. */
         fun onCopied(text: String)
 
+        /** The page in [tab] changed the pointer's shape. */
+        fun onPointerIconChange(tab: BrowserSession)
+
         /** [tab]'s page process crashed or Android ended it; the tab is closed until reopened. */
         fun onProcessGone(tab: BrowserSession)
 
@@ -87,6 +91,13 @@ class BrowserSession(
         /** A page in [tab] it opened itself asked to close it (window.close()). */
         fun onCloseRequest(tab: BrowserSession)
     }
+
+    /**
+     * The cursor this tab's page last asked for, or null for the arrow. Tabs share a window's
+     * view, and Gecko only reports changes, so the view gets it back when the tab is shown.
+     */
+    var pointerIcon: PointerIcon? = null
+        private set
 
     private val _page = MutableStateFlow(PageState(url = restored?.url.orEmpty(), title = restored?.title.orEmpty()))
     val page: StateFlow<PageState> = _page.asStateFlow()
@@ -108,6 +119,7 @@ class BrowserSession(
     val session = GeckoSession(
         GeckoSessionSettings.Builder()
             .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_DESKTOP)
+            // Has no effect while DesktopProfile turns meta viewports off: pages are as wide as the window.
             .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_DESKTOP)
             .build(),
     )
@@ -137,6 +149,13 @@ class BrowserSession(
                 host.onContextMenu(this@BrowserSession, element)
 
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) = host.onDownload(response)
+
+            // GeckoView's default sets the icon on its view, where the window's views find it.
+            override fun onPointerIconChange(session: GeckoSession, icon: PointerIcon) {
+                pointerIcon = icon
+                super.onPointerIconChange(session, icon)
+                host.onPointerIconChange(this@BrowserSession)
+            }
         }
         session.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) =

@@ -257,6 +257,10 @@ class TabbedWindow(
 
     override fun onCopied(text: String) = controller.clipboard.onCopiedInPage(text)
 
+    override fun onPointerIconChange(tab: BrowserSession) {
+        if (tab === tabList.selected) input.refreshCursor()
+    }
+
     override fun onCloseRequest(tab: BrowserSession) {
         if (tabList.indexOf(tab) >= 0) closeTab(tab)
     }
@@ -279,6 +283,7 @@ class TabbedWindow(
     override fun onReopened(tab: BrowserSession) {
         if (tab !== tabList.selected) return
         view.showTab(tab)
+        input.refreshCursor()
         applyActivity()
     }
 
@@ -310,6 +315,7 @@ class TabbedWindow(
         tabList.selected?.ensureOpen()
         _tabs.value = WindowTabs(tabList.tabs, tabList.selectedIndex)
         view.showTab(tabList.selected)
+        input.refreshCursor()
         applyActivity()
     }
 

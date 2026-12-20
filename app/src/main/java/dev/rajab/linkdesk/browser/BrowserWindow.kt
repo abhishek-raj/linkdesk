@@ -292,6 +292,7 @@ class BrowserWindow(
         tab = newTab
         findBar.finder = newTab?.session?.finder
         if (newTab != null) page.setSession(newTab.session) else page.releaseSession()
+        page.pointerIcon = newTab?.pointerIcon
         address.setText(BrowserHome.displayed(newTab?.page?.value?.url.orEmpty()))
         observeTab()
         focusPage()

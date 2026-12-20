@@ -31,6 +31,9 @@ internal object DesktopProfile {
         // No touch events or touch points, which sites use to pick touch layouts.
         "dom.w3c_touch_events.enabled" to 0,
         "dom.maxtouchpoints.testing.value" to 0,
+        // Pages lay out as wide as the window, as on a desktop, whatever their meta viewport
+        // says; otherwise windows narrower than 980 CSS pixels get a 980-pixel-wide layout.
+        "dom.meta-viewport.enabled" to false,
         // Scrollbars that stay visible instead of mobile overlay scrollbars.
         "ui.useOverlayScrollbars" to 0,
     ).apply {

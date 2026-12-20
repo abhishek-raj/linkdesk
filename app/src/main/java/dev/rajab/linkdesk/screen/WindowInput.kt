@@ -1,10 +1,13 @@
 package dev.rajab.linkdesk.screen
 
+import android.content.Context
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.View
+import dev.rajab.linkdesk.display.CursorShape
 import dev.rajab.linkdesk.display.FrameSize
 import dev.rajab.linkdesk.input.MouseSample
 import dev.rajab.linkdesk.input.PointerAction
@@ -14,7 +17,9 @@ import dev.rajab.linkdesk.input.PointerTracker
  * Delivers the captured mouse and keyboard to the window shown on [screen], the way Android
  * delivers a real mouse and keyboard: button presses as touch events from a mouse, hover and the
  * wheel as generic motion events, and keys to the focused view. The window decides which of its
- * views gets each event.
+ * views gets each event, and which pointer icon shows: the page's (which Gecko sets on its view,
+ * e.g. a hand over links) or another view's, as Android would for a real mouse. [screen] draws
+ * the pointer in that shape.
  *
  * Threading: main thread.
  */
@@ -26,6 +31,9 @@ class WindowInput(private val screen: VirtualScreen, private val window: () -> V
     // The keyboard's modifiers (Ctrl, Shift, Alt) now, which pages read on mouse events too,
     // e.g. for Ctrl+click and Shift+click.
     private var metaState = 0
+
+    // Android's system pointer icons and their types, to tell which one a view asks for.
+    private var systemIcons: List<Pair<PointerIcon, Int>>? = null
 
     /** Where the pointer is, in screen pixels. */
     val pointerX: Float get() = pointer.x
@@ -105,6 +113,14 @@ class WindowInput(private val screen: VirtualScreen, private val window: () -> V
         dispatch(MotionEvent.ACTION_UP)
     }
 
+    /** Works out the pointer's shape again, e.g. after the page changed it under a still pointer. */
+    fun refreshCursor() {
+        val target = window() ?: return
+        val event = mouseEvent(MotionEvent.ACTION_HOVER_MOVE, 0f)
+        resolveCursor(target, event)
+        event.recycle()
+    }
+
     private fun dispatch(action: Int, verticalScroll: Float = 0f) {
         val target = window() ?: return
         val event = mouseEvent(action, verticalScroll)
@@ -114,7 +130,27 @@ class WindowInput(private val screen: VirtualScreen, private val window: () -> V
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> target.dispatchTouchEvent(event)
             else -> target.dispatchGenericMotionEvent(event)
         }
+        resolveCursor(target, event)
         event.recycle()
+    }
+
+    /** Asks the window's views, as Android does for a real mouse, which icon shows at the pointer. */
+    private fun resolveCursor(target: View, event: MotionEvent) {
+        val icon = target.onResolvePointerIcon(event, 0)
+        screen.setCursorShape(CursorShape.forAndroidType(icon?.let { typeOf(it, target.context) }))
+    }
+
+    /** [icon]'s type, if it is a system icon; PointerIcon has no public getter for it. */
+    private fun typeOf(icon: PointerIcon, context: Context): Int? {
+        val known = systemIcons ?: buildList {
+            // Gecko makes its icons with the application's context, Android's views with their own.
+            for (source in listOf(context.applicationContext, context)) {
+                for (type in CursorShape.ANDROID_TYPES.keys) {
+                    runCatching { PointerIcon.getSystemIcon(source, type) }.getOrNull()?.let { add(it to type) }
+                }
+            }
+        }.also { systemIcons = it }
+        return known.firstOrNull { it.first == icon }?.second
     }
 
     private fun mouseEvent(action: Int, verticalScroll: Float): MotionEvent {

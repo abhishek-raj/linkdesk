@@ -20,6 +20,7 @@ import android.os.SystemClock
 import android.view.Display
 import dev.rajab.linkdesk.diagnostics.RateMeter
 import dev.rajab.linkdesk.diagnostics.StageTimer
+import dev.rajab.linkdesk.display.CursorShape
 import dev.rajab.linkdesk.display.FrameRatePolicy
 import dev.rajab.linkdesk.display.FrameSink
 import dev.rajab.linkdesk.display.FrameSize
@@ -31,8 +32,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * A private Android display the size of the monitor. Android renders the windows shown on it
  * (see [android.app.Presentation]) with the GPU into an [ImageReader]; each finished frame is
- * copied once into a bitmap on a frame thread, the mouse pointer is drawn on top, and the result
- * goes to [sink]. Private means only this app can show windows on it.
+ * copied once into a bitmap on a frame thread, the mouse pointer is drawn on top in the shape the
+ * window asks for (see [setCursorShape]), and the result goes to [sink]. Private means only this app can show windows on it.
  *
  * Frames are taken at most [maxFps] times a second, always ending with the latest one. While
  * [setPaused], Android stops compositing the display at all.
@@ -68,6 +69,7 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
     @Volatile private var cursorX = initialSize.width / 2f
     @Volatile private var cursorY = initialSize.height / 2f
     @Volatile private var pointerVisible = false
+    @Volatile private var cursorShape = CursorShape.ARROW
     @Volatile private var lastFrameAt = 0L
     private val cursorRepaintPending = AtomicBoolean(false)
 
@@ -97,8 +99,8 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
 
     init {
         // Away from the frame's edges, where the pointer's bounds are clipped, with a pixel for rounding.
-        val largest = cursor.bounds(SIZING_POSITION, SIZING_POSITION, Int.MAX_VALUE, Int.MAX_VALUE)
-        underCursor = Bitmap.createBitmap(largest.width() + 1, largest.height() + 1, Bitmap.Config.ARGB_8888)
+        val (width, height) = cursor.largestSize()
+        underCursor = Bitmap.createBitmap(width + 1, height + 1, Bitmap.Config.ARGB_8888)
         underCursorCanvas = Canvas(underCursor)
     }
 
@@ -132,6 +134,13 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
         cursorY = y
         pointerVisible = true
         if (cursorRepaintPending.compareAndSet(false, true)) frameHandler.post(::repaintCursor)
+    }
+
+    /** Draws the pointer in [shape] from now on, e.g. a hand over a link. */
+    fun setCursorShape(shape: CursorShape) {
+        if (shape == cursorShape) return
+        cursorShape = shape
+        if (pointerVisible && cursorRepaintPending.compareAndSet(false, true)) frameHandler.post(::repaintCursor)
     }
 
     /** Hides the pointer until it moves again. */
@@ -263,11 +272,12 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
         if (!pointerVisible) return null
         val x = cursorX
         val y = cursorY
-        val bounds = cursor.bounds(x, y, target.width, target.height)
+        val shape = cursorShape
+        val bounds = cursor.bounds(x, y, target.width, target.height, shape)
         if (bounds.isEmpty) return null
         patchRect.set(0, 0, bounds.width(), bounds.height())
         underCursorCanvas.drawBitmap(target, bounds, patchRect, copyExactly)
-        canvas?.let { cursor.draw(it, x, y) }
+        canvas?.let { cursor.draw(it, x, y, shape) }
         drawnCursorBounds = bounds
         return bounds
     }
@@ -287,6 +297,5 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
         const val PRIVATE = 0
         const val MAX_IMAGES = 3
         const val CURSOR_HEIGHT_PX = 28
-        const val SIZING_POSITION = 100.5f
     }
 }
