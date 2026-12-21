@@ -34,6 +34,7 @@ class SettingsRepository(private val preferences: SharedPreferences) {
             putString(KEY_FRESCO_SYNC_POLARITY, settings.fresco.syncPolarity.name)
             putBoolean(KEY_FRESCO_PACE_FRAMES, settings.fresco.paceFrames)
             putBoolean(KEY_FRESCO_EXACT_CLOCKS, settings.fresco.exactClocks)
+            putBoolean(KEY_FRESCO_READ_STATUS, settings.fresco.readStatus)
         }
         _settings.value = settings
     }
@@ -74,6 +75,7 @@ class SettingsRepository(private val preferences: SharedPreferences) {
                     ?: defaults.fresco.syncPolarity,
                 paceFrames = preferences.getBoolean(KEY_FRESCO_PACE_FRAMES, defaults.fresco.paceFrames),
                 exactClocks = preferences.getBoolean(KEY_FRESCO_EXACT_CLOCKS, defaults.fresco.exactClocks),
+                readStatus = preferences.getBoolean(KEY_FRESCO_READ_STATUS, defaults.fresco.readStatus),
             ),
         )
     }
@@ -97,5 +99,6 @@ class SettingsRepository(private val preferences: SharedPreferences) {
         const val KEY_FRESCO_SYNC_POLARITY = "fresco_sync_polarity"
         const val KEY_FRESCO_PACE_FRAMES = "fresco_pace_frames"
         const val KEY_FRESCO_EXACT_CLOCKS = "fresco_exact_clocks"
+        const val KEY_FRESCO_READ_STATUS = "fresco_read_status"
     }
 }

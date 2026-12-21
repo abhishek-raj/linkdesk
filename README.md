@@ -641,7 +641,9 @@ buffer under- or overflowed, and what converting frames costs.
 
 Under **Troubleshooting › Fresco Logic**, **Sync polarity**, **Pace frames** and **Exact pixel
 clocks** change how the adapters drive their monitors, for when a picture flickers or its lines
-are out of step; a change restarts the monitors on Fresco Logic adapters at once. Limits:
+are out of step; **Check the adapter's status** turns off the once-a-second status read behind
+the diagnostics, to rule it out when a monitor blanks regularly. A change restarts the
+monitors on Fresco Logic adapters at once. Limits:
 
 - **USB 3 is needed.** On a USB 2 port (or through a USB 2 hub) the adapter only fits
   640×480; LinkDesk says so under **Monitor**.

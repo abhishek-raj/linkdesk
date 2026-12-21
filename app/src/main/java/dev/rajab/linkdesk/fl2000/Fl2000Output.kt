@@ -437,9 +437,11 @@ class Fl2000Output(context: Context) : MonitorBackend {
     }
 
     // Reads 0x8000 of each adapter that streams, by control transfer: for the frame counter, which
-    // gives the real refresh rate, and the line buffer's underflow and overflow flags, which it
-    // tries to clear by writing the status back (§10.3). Runs while any monitor is on.
+    // gives the real refresh rate, and the line buffer's underflow and overflow flags. It never
+    // writes the status back to clear them: doing so once a second coincided with the monitor
+    // blanking every second or two (§10.3). Runs while any monitor is on, unless turned off.
     private fun pollStatus() {
+        if (!options.readStatus) return
         var streaming = false
         for (adapter in adapters.values) {
             val screen = adapter.screen ?: continue
@@ -450,10 +452,6 @@ class Fl2000Output(context: Context) : MonitorBackend {
                 val before = System.nanoTime()
                 val status = chip.status()
                 screen.stats.add(status, (before + System.nanoTime()) / 2)?.let(log)
-                if (status.underflow || status.overflow) {
-                    chip.clearFlagsByWriteBack(status)
-                    screen.stats.afterClear(chip.status())?.let(log)
-                }
                 screen.stats.refreshHz?.let(screen.stream::setMeasuredRefresh)
                 screen.pollFailed = false
             } catch (e: IOException) {

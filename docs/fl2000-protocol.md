@@ -725,9 +725,11 @@ EXT says that has no effect and that 0x8004 bit 12 clears them instead. Unverifi
 LinkDesk reads 0x8000 about once a second while a monitor streams (control transfers on
 its control thread, not the streaming thread). It reports, in the diagnostics line, the
 refresh rate the frame counter gives since streaming began (allowing for the counter
-wrapping), how many samples had bit 8 or 9 set, and, after writing a status with either
-flag set back to 0x8000, how often a re-read still showed them. Changes go to logcat
-(tag `Fl2000Output`). It never pulses 0x8004 bit 12 while streaming.
+wrapping) and how many samples had bit 8 or 9 set. Changes go to logcat (tag
+`Fl2000Output`). It never writes 0x8000 or pulses 0x8004 bit 12 while streaming: with
+the overflow flag set on every read, writing the status back once a second coincided
+with a VGA monitor blanking every second or two at 1080p and at a lower mode
+[HW, unconfirmed cause]. A setting turns the reads off too, to rule them out.
 
 ### 10.4 Pacing and blinks [HW, DRM only]
 
@@ -971,8 +973,8 @@ Phone OTG supplies vary.
 4. Whether VGA EDID at 0x50 works before 0x8020 bits 28/30 are set, and whether those
    bits survive the app reset that the mode set performs.
 5. What the 1-byte interrupt payload encodes.
-6. Clearing underflow/overflow flags: 0x8000 write-back vs 0x8004 bit 12. LinkDesk's
-   diagnostics line reports whether the write-back leaves them set (§10.3).
+6. Clearing underflow/overflow flags: 0x8000 write-back vs 0x8004 bit 12. LinkDesk no
+   longer writes 0x8000 while streaming (§10.3); the adapter test still compares both.
 7. Whether RGB555+RLE (REF) or 8-bit mode actually displays correctly on USB 2.
    Nobody but Fresco has tested either.
 8. The cause of the IT66121 DDC "lost first 3 bytes" quirk, and a correct way to read

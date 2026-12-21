@@ -59,6 +59,8 @@
     <string name="fresco_sync_polarity_hint">VGA adapters only. If lines are shifted, a straight edge looks bent, or the picture is off centre, try the other choices and keep the one that looks right.</string>
     <string name="fresco_pace_frames_switch">Pace frames</string>
     <string name="fresco_pace_frames_hint">Sends one frame per refresh of the monitor, timed by the adapter\'s frame counter, rather than as fast as the adapter takes them. Turn off if the monitor flickers more with it on.</string>
+    <string name="fresco_read_status_switch">Check the adapter\'s status</string>
+    <string name="fresco_read_status_hint">Reads the adapter\'s status once a second for the diagnostics: the real refresh rate and whether it ran short of data or overfilled. Turn off if the monitor blanks about once a second, to rule it out; frame pacing then uses the mode\'s nominal refresh rate.</string>
     <string name="fresco_exact_clocks_switch">Exact pixel clocks</string>
     <string name="fresco_exact_clocks_hint">Uses the standard pixel clock of each resolution, or the nearest the adapter can make, rather than Fresco Logic\'s table, e.g. 74.24 instead of 74.29 MHz for 1280×720 and 108 instead of 107.8 MHz for 1280×1024. 1920×1080 keeps 148.33 MHz: 148.5 MHz is out of the adapter\'s reach.</string>
     <string name="fresco_settings_apply">A change applies at once: monitors on Fresco Logic adapters start again and go black for a moment.</string>

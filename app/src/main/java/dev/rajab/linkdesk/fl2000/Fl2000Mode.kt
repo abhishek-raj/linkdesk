@@ -49,6 +49,8 @@ data class Fl2000Options(
     val paceFrames: Boolean = true,
     /** Program each mode's standard pixel clock, as near as the PLL gets, rather than the table's. */
     val exactClocks: Boolean = true,
+    /** Read the adapter's status once a second, for the measured refresh rate and its error flags. */
+    val readStatus: Boolean = true,
 )
 
 /**

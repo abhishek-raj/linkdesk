@@ -1183,6 +1183,12 @@ private fun FrescoSettings(options: Fl2000Options, onChange: (Fl2000Options) -> 
         Switch(checked = options.exactClocks, onCheckedChange = { onChange(options.copy(exactClocks = it)) })
     }
     Text(stringResource(R.string.fresco_exact_clocks_hint), style = MaterialTheme.typography.bodySmall)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.fresco_read_status_switch), modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Switch(checked = options.readStatus, onCheckedChange = { onChange(options.copy(readStatus = it)) })
+    }
+    Text(stringResource(R.string.fresco_read_status_hint), style = MaterialTheme.typography.bodySmall)
     Text(stringResource(R.string.fresco_settings_apply), style = MaterialTheme.typography.bodySmall)
 }
 
