@@ -84,6 +84,7 @@ class InputCaptureService : AccessibilityService() {
     override fun onServiceConnected() {
         val container = (application as LinkDeskApplication).container
         input = container.inputRouter
+        container.phoneGestures.attach(this)
         capture = container.inputCapture
         notifier = CaptureNotifier(this)
         log = container.inputLog
@@ -168,7 +169,9 @@ class InputCaptureService : AccessibilityService() {
             if (capture.hotkeyOverride?.invoke() != true) capture.toggleCapture()
             return true
         }
-        val consume = keyRouter.onKeyDown(event.deviceId, event.keyCode, event.repeatCount, capturing && external)
+        // Keys pressed while the phone's screen has the keyboard type into the phone itself.
+        val takeKey = capturing && external && !input.keysStayOnPhone(event)
+        val consume = keyRouter.onKeyDown(event.deviceId, event.keyCode, event.repeatCount, takeKey)
         // A mouse's side buttons arrive as BACK/FORWARD keys; swallow them without typing.
         val delivered = consume && capturing && !event.isFromMouse
         if (delivered) input.onKey(event)
@@ -207,6 +210,7 @@ class InputCaptureService : AccessibilityService() {
         log.add("service disconnected")
         scope = null
         activeScope.cancel()
+        (application as LinkDeskApplication).container.phoneGestures.detach(this)
         keyRepeater.stop()
         getSystemService(InputManager::class.java).unregisterInputDeviceListener(deviceListener)
         unregisterReceiver(releaseReceiver)

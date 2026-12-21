@@ -24,6 +24,9 @@ import dev.rajab.linkdesk.displaylink.DisplayLinkOutput
 import dev.rajab.linkdesk.displaylink.MonitorInfo
 import dev.rajab.linkdesk.input.InputCaptureController
 import dev.rajab.linkdesk.input.InputRouter
+import dev.rajab.linkdesk.mirror.PhoneGestures
+import dev.rajab.linkdesk.mirror.PhoneMirror
+import dev.rajab.linkdesk.mirror.ResumedActivities
 import dev.rajab.linkdesk.session.SessionManager
 import dev.rajab.linkdesk.session.SessionState
 import dev.rajab.linkdesk.session.TerminalEntry
@@ -98,8 +101,17 @@ class AppContainer(context: Context) {
 
     val browser = BrowserController(context)
 
+    /** Touch gestures on the phone, through the input capture service while it runs. */
+    val phoneGestures = PhoneGestures()
+
+    /** Whether one of LinkDesk's own screens is in front on the phone. */
+    val resumedActivities = ResumedActivities()
+
+    /** The phone's own screen on a monitor. */
+    val phoneMirror = PhoneMirror(context, phoneGestures, controlsPhone = BuildConfig.ACCESSIBILITY_SERVICE)
+
     /** What each monitor (or the phone's preview) shows, and which one has the keyboard. */
-    val desk = Desk(displayLink, phoneSinks, terminals, browser, ::openTerminal)
+    val desk = Desk(displayLink, phoneSinks, terminals, browser, phoneMirror, ::openTerminal)
 
     val inputRouter = InputRouter(desk)
 
@@ -114,6 +126,7 @@ class AppContainer(context: Context) {
                     // A terminal still connecting counts: capture must not end while it connects.
                     is DeskItem.Terminal -> sessions[item.number].let { it is SessionState.Connected || it is SessionState.Connecting }
                     is DeskItem.BrowserWindow -> true
+                    DeskItem.PhoneScreen -> true
                     null -> false
                 }
             }
@@ -178,6 +191,7 @@ class AppContainer(context: Context) {
             settingsRepository.settings.map { it.pointerSize.heightPx }.distinctUntilChanged().collect { heightPx ->
                 browser.setPointerHeight(heightPx)
                 terminals.setPointerHeight(heightPx)
+                phoneMirror.screen.setCursorHeight(heightPx)
             }
         }
         appScope.launch {
@@ -197,6 +211,11 @@ class AppContainer(context: Context) {
                 limit to FrameRatePolicy.maxFps(settings.saveBattery, PowerManager.THERMAL_STATUS_NONE)
             }.distinctUntilChanged().collect { (limit, chosen) -> browser.setFrameRateLimits(limit, chosen) }
         }
+        appScope.launch {
+            // The phone's screen at most as often as the browser: heat matters as much.
+            frameRateLimit.collect { phoneMirror.frameRateLimit = it }
+        }
+        appScope.launch { resumedActivities.inFront.collect(phoneMirror::setLinkDeskInFront) }
         powerManager.addThermalStatusListener { status -> _thermalStatus.value = status }
         displayLink.start()
         ProcessLifecycleOwner.get().lifecycle.addObserver(
@@ -223,6 +242,7 @@ class AppContainer(context: Context) {
         quit = true
         inputCapture.setCaptureRequested(false)
         desk.showOnFocused(ContentSource.TERMINAL)
+        phoneMirror.stop()
         browser.close()
         terminals.closeAll()
         displayLink.setEnabled(false)

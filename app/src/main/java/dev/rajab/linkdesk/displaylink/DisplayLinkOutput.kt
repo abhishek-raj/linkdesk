@@ -150,6 +150,9 @@ class DisplayLinkOutput(private val context: Context) {
     // The monitors that show content rather than their number, by id. Confined to the displaylink thread.
     private val contentMonitors = mutableSetOf<String>()
 
+    // Displaylink thread: what a monitor's card says instead of the usual caption, by monitor id.
+    private val cardNotes = mutableMapOf<String, String>()
+
     // The monitors that are on, by id, for frame threads.
     private val liveOutputs = ConcurrentHashMap<String, MonitorOutput>()
 
@@ -330,6 +333,18 @@ class DisplayLinkOutput(private val context: Context) {
         if (!DisplayLinkNative.available) return
         handler.post {
             val changed = if (content) contentMonitors.add(id) else contentMonitors.remove(id)
+            if (changed) publish()
+        }
+    }
+
+    /**
+     * What the monitor with [id] says on its card under its number instead of the usual caption,
+     * e.g. why the phone's screen is no longer shown there; null for the usual one.
+     */
+    fun setCardNote(id: String, note: String?) {
+        if (!DisplayLinkNative.available) return
+        handler.post {
+            val changed = if (note == null) cardNotes.remove(id) != null else cardNotes.put(id, note) != note
             if (changed) publish()
         }
     }
@@ -591,7 +606,7 @@ class DisplayLinkOutput(private val context: Context) {
 
     // While identifying, a card names the monitor; otherwise it says how to put something on it.
     private fun caption(output: MonitorOutput, number: Int, identifying: Boolean): String = when {
-        !identifying -> context.getString(R.string.monitor_card_caption, number)
+        !identifying -> cardNotes[output.id] ?: context.getString(R.string.monitor_card_caption, number)
         output.identity.name.isNotEmpty() -> context.getString(R.string.monitor_card_identify, number, output.identity.name)
         else -> context.getString(R.string.monitor_card_identify_unnamed, number)
     }

@@ -90,4 +90,20 @@ class DeskLayoutTest {
         assertNull(layout.focusedItem)
         assertNull(layout.remove(browser))
     }
+
+    @Test
+    fun thePhoneScreenGoesOnlyOnMonitorsNeverInThePhonesPreview() {
+        val layout = DeskLayout()
+        layout.show(DeskItem.PhoneScreen)
+        assertNull(layout.itemOn(PHONE))
+
+        layout.setMonitors(listOf("a"))
+        layout.show(DeskItem.PhoneScreen, "a")
+        assertEquals(DeskItem.PhoneScreen, layout.itemOn("a"))
+
+        // Unplugged while it had the keyboard: it does not follow to the phone.
+        layout.setMonitors(emptyList())
+        assertNull(layout.itemOn(PHONE))
+        assertNull(layout.screenOf(DeskItem.PhoneScreen))
+    }
 }

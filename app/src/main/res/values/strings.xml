@@ -74,7 +74,7 @@
     <string name="permission_capture_steps">In Accessibility settings, open \"LinkDesk input capture\" (it may be under Installed apps) and turn it on.</string>
     <string name="permission_restricted_settings_tip">If Android says it is a restricted setting: open App info, tap ⋮ (top right), choose \"Allow restricted settings\" and confirm, then try again. Android asks this for apps not installed from Google Play.</string>
     <string name="permission_notifications_title">Capture notification</string>
-    <string name="permission_notifications_description">Shows while the keyboard and mouse are captured, with a Release button. Optional: the keyboard shortcut and the app also release them.</string>
+    <string name="permission_notifications_description">Shows while the keyboard and mouse are captured, with a Release button, and while the phone\'s screen is shown on a monitor, with a Stop button. Optional: the keyboard shortcut and the app also release them, and the app stops sharing the screen.</string>
     <string name="permission_usb_title">Monitor (DisplayLink)</string>
     <string name="permission_usb_description">Lets LinkDesk drive the USB DisplayLink adapter. Android asks when an adapter is plugged in, for each adapter.</string>
     <string name="permission_usb_not_in_build">Not in this build</string>
@@ -149,7 +149,7 @@
     <string name="source_title">On the focused screen</string>
     <string name="source_terminal">Terminal</string>
     <string name="source_browser">Browser</string>
-    <string name="screens_hint">Each monitor shows one thing; ← and → set their order, left to right, which the mouse follows. Tap a monitor to give it the keyboard and preview (or press Ctrl+Alt+Shift+← or →). Ctrl+Alt+Shift+PgUp or PgDn moves what it shows to the previous or next monitor, and Ctrl+Alt+T opens a terminal on it.</string>
+    <string name="screens_hint">Each monitor shows one thing; ← and → set their order, left to right, which the mouse follows. Tap a monitor to give it the keyboard and preview (or press Ctrl+Alt+Shift+← or →). Ctrl+Alt+Shift+PgUp or PgDn moves what it shows to the previous or next monitor, Ctrl+Alt+T opens a terminal on it, and Ctrl+Alt+P shows the phone\'s own screen there (Android asks first, on the phone).</string>
     <string name="screen_monitor">Monitor %1$d</string>
     <string name="screens_hint_one">What the monitor shows, and its resolution, which stays with this monitor.</string>
     <string name="action_identify_monitors">Identify monitors</string>
@@ -298,4 +298,25 @@
     <string name="pointer_size_normal">Normal</string>
     <string name="pointer_size_large">Large</string>
     <string name="pointer_size_extra_large">Extra large</string>
+    <string name="screen_phone">Phone screen</string>
+    <string name="touchpad_controls_phone">The phone\'s screen has the keyboard</string>
+    <string name="mirror_asking_title">Allow sharing the phone\'s screen</string>
+    <string name="mirror_asking_caption">Answer Android\'s question on the phone to show its screen here.</string>
+    <string name="mirror_asking_phone">Monitor %1$d is waiting: allow sharing the phone\'s screen in Android\'s question.</string>
+    <string name="mirror_showing">The phone\'s screen is shown on monitor %1$d</string>
+    <string name="mirror_stop">Stop</string>
+    <string name="mirror_control_gestures">The mouse on that monitor works the phone: a click taps, pressing and moving drags or swipes, holding still is a long press, the wheel scrolls, the right button is Back and the middle one Home.</string>
+    <string name="mirror_control_needs_service">Turn on LinkDesk input capture (Accessibility) to work the phone with the mouse on that monitor; until then it only shows the screen.</string>
+    <string name="mirror_control_own_pointer">Your mouse controls the phone directly, with Android\'s own pointer. LinkDesk draws no pointer on that monitor.</string>
+    <string name="mirror_keyboard">LinkDesk cannot type into the phone: while that monitor has the keyboard, a connected keyboard types into the phone itself, as without LinkDesk (Ctrl+Alt+Shift+← or → gives the keyboard to another monitor).</string>
+    <string name="mirror_secure">Apps that protect their screen (banking apps, protected videos, passwords) show black.</string>
+    <string name="mirror_content_hidden">What is being shared is hidden at the moment.</string>
+    <string name="mirror_note_refused">The phone\'s screen was not shared: Android\'s question was declined. Choose what this monitor shows on the phone.</string>
+    <string name="mirror_note_stopped">Sharing the phone\'s screen stopped. Choose what this monitor shows on the phone, or press Ctrl+Alt+P.</string>
+    <string name="mirror_note_failed">The phone\'s screen could not be shared. Choose what this monitor shows on the phone.</string>
+    <string name="mirror_note_not_asked">LinkDesk could not ask to share the phone\'s screen: open LinkDesk on the phone and choose Phone screen again.</string>
+    <string name="mirror_channel_name">Phone screen on a monitor</string>
+    <string name="mirror_notification_title">The phone\'s screen is shown on a monitor</string>
+    <string name="mirror_notification_text">Everything on the phone\'s screen shows there. Tap Stop to end.</string>
+    <string name="mirror_linkdesk_in_front">LinkDesk is on the phone screen, so clicks on the mirror are not passed to it. Use a mouse, or switch the phone to another app.</string>
 </resources>

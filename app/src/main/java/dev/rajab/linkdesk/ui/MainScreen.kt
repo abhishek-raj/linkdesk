@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -63,6 +64,7 @@ import dev.rajab.linkdesk.browser.BrowserSession
 import dev.rajab.linkdesk.browser.BrowserWindows
 import dev.rajab.linkdesk.browser.Download
 import dev.rajab.linkdesk.desk.DeskItem
+import dev.rajab.linkdesk.mirror.PhoneMirror
 import dev.rajab.linkdesk.displaylink.MonitorInfo
 import dev.rajab.linkdesk.displaylink.OffMonitor
 import dev.rajab.linkdesk.terminal.TerminalFontChoice
@@ -112,6 +114,8 @@ fun MainScreen(
     val browserSession by viewModel.browserSession.collectAsStateWithLifecycle()
     val browserWindows by viewModel.browserWindows.collectAsStateWithLifecycle()
     val browserDownloads by viewModel.browserDownloads.collectAsStateWithLifecycle()
+    val phoneMirror by viewModel.phoneMirror.collectAsStateWithLifecycle()
+    val phoneGesturesAvailable by viewModel.phoneGesturesAvailable.collectAsStateWithLifecycle()
 
     Scaffold { padding ->
         Column(
@@ -130,6 +134,15 @@ fun MainScreen(
                 )
                 TextButton(onClick = onOpenPermissions) { Text(stringResource(R.string.permissions_title)) }
                 TextButton(onClick = onQuit) { Text(stringResource(R.string.action_quit)) }
+            }
+            if (phoneMirror.phase != PhoneMirror.Phase.OFF) {
+                PhoneMirrorCard(
+                    state = phoneMirror,
+                    monitorNumber = monitors.firstOrNull { it.id == phoneMirror.screen }?.number ?: 0,
+                    controls = viewModel.phoneMirrorControls,
+                    gesturesAvailable = phoneGesturesAvailable,
+                    onStop = viewModel::stopPhoneMirror,
+                )
             }
             SectionCard(stringResource(R.string.monitor_title)) {
                 if (monitors.isNotEmpty() || offMonitors.isNotEmpty()) {
@@ -488,6 +501,55 @@ private fun ScreensSection(
     }
 }
 
+/**
+ * The phone's screen is asked for or shown on a monitor: says so, how the mouse controls it in
+ * this build, and offers Stop.
+ */
+@Composable
+private fun PhoneMirrorCard(
+    state: PhoneMirror.State,
+    monitorNumber: Int,
+    controls: Boolean,
+    gesturesAvailable: Boolean,
+    onStop: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (state.phase == PhoneMirror.Phase.ASKING) {
+                        stringResource(R.string.mirror_asking_phone, monitorNumber)
+                    } else {
+                        stringResource(R.string.mirror_showing, monitorNumber)
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = onStop) { Text(stringResource(R.string.mirror_stop)) }
+            }
+            if (state.phase == PhoneMirror.Phase.MIRRORING) {
+                val control = when {
+                    !controls -> R.string.mirror_control_own_pointer
+                    gesturesAvailable -> R.string.mirror_control_gestures
+                    else -> R.string.mirror_control_needs_service
+                }
+                if (state.linkDeskInFront) {
+                    Text(stringResource(R.string.mirror_linkdesk_in_front), style = MaterialTheme.typography.bodyMedium)
+                }
+                Text(stringResource(control), style = MaterialTheme.typography.bodySmall)
+                if (controls) Text(stringResource(R.string.mirror_keyboard), style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.mirror_secure), style = MaterialTheme.typography.bodySmall)
+                if (!state.contentVisible) {
+                    Text(stringResource(R.string.mirror_content_hidden), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
 /** A label and a control, lined up with the others: labels on the left, controls one width. */
 @Composable
 private fun LabeledControl(label: String, control: @Composable () -> Unit) {
@@ -514,6 +576,7 @@ private fun ScreenItemPicker(
                 when (item) {
                     is DeskItem.Terminal -> stringResource(R.string.screen_terminal, item.number)
                     is DeskItem.BrowserWindow -> stringResource(R.string.screen_browser_window, windowNumber(item.id))
+                    DeskItem.PhoneScreen -> stringResource(R.string.screen_phone)
                     null -> stringResource(R.string.screen_nothing)
                 },
             )
@@ -553,6 +616,14 @@ private fun ScreenItemPicker(
                     },
                 )
             }
+            // Asks for permission on the phone first.
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.screen_phone)) },
+                onClick = {
+                    expanded = false
+                    onPick(DeskItem.PhoneScreen)
+                },
+            )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.screen_nothing)) },
                 onClick = {

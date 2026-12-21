@@ -4,10 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.hardware.HardwareBuffer
 import android.hardware.display.DisplayManager
@@ -24,10 +21,9 @@ import dev.rajab.linkdesk.display.CursorShape
 import dev.rajab.linkdesk.display.FrameRatePolicy
 import dev.rajab.linkdesk.display.FrameSink
 import dev.rajab.linkdesk.display.FrameSize
-import dev.rajab.linkdesk.display.PointerCursor
-import dev.rajab.linkdesk.display.PointerSize
+import dev.rajab.linkdesk.display.CursorOverlay
+import dev.rajab.linkdesk.display.PlaneCopier
 import java.io.Closeable
-import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -77,14 +73,8 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
     // Frame thread: the frame sinks get, with the pointer drawn in, and the pixels under the pointer.
     private var frame: Bitmap? = null
     private var canvas: Canvas? = null
-    private var tightRows: ByteBuffer? = null
-    private var cursorHeightPx = PointerSize.NORMAL.heightPx
-    private var cursor = PointerCursor(cursorHeightPx)
-    private var underCursor = patchFor(cursor)
-    private var underCursorCanvas = Canvas(underCursor)
-    private var drawnCursorBounds: Rect? = null
-    private val copyExactly = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC) }
-    private val patchRect = Rect()
+    private val planes = PlaneCopier()
+    private val cursor = CursorOverlay()
 
     // Frame thread: frame pacing.
     private var lastTakenAt = 0L
@@ -137,21 +127,12 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
      */
     fun setCursorHeight(heightPx: Int) {
         frameHandler.post {
-            if (heightPx == cursorHeightPx) return@post
+            if (heightPx == cursor.heightPx) return@post
             // Puts back what the old pointer covered before the patch is replaced, so no trail stays.
             val target = frame
             val changed = mutableListOf<Rect>()
-            drawnCursorBounds?.let { old ->
-                patchRect.set(0, 0, old.width(), old.height())
-                canvas?.drawBitmap(underCursor, patchRect, old, copyExactly)
-                changed += old
-            }
-            drawnCursorBounds = null
-            cursorHeightPx = heightPx
-            cursor = PointerCursor(heightPx)
-            underCursor.recycle()
-            underCursor = patchFor(cursor)
-            underCursorCanvas = Canvas(underCursor)
+            canvas?.let { cursor.erase(it) }?.let { changed += it }
+            cursor.setHeight(heightPx)
             if (target == null) return@post
             drawCursor(target)?.let { changed += it }
             if (changed.isNotEmpty()) deliver(target, changed)
@@ -232,12 +213,12 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
             copyTimer.time {
                 val plane = it.planes[0]
                 ensureFrame(it.width, it.height).also { target ->
-                    copyPlane(plane.buffer, plane.rowStride, it.width, it.height, target)
+                    planes.copy(plane.buffer, plane.rowStride, it.width, it.height, target)
                 }
             }
         }
         // The copy replaced the whole frame, pointer included.
-        drawnCursorBounds = null
+        cursor.forget()
         drawCursor(target)
         deliver(target, null)
         frameCpuTimer.record(Debug.threadCpuTimeNanos() - cpuStart)
@@ -249,28 +230,8 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
         return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
             frame = it
             canvas = Canvas(it)
-            drawnCursorBounds = null
+            cursor.forget()
         }
-    }
-
-    /** Copies RGBA rows into [target], whose ARGB_8888 memory layout is also R, G, B, A. */
-    private fun copyPlane(buffer: ByteBuffer, rowStride: Int, width: Int, height: Int, target: Bitmap) {
-        val rowBytes = width * 4
-        if (rowStride == rowBytes) {
-            buffer.rewind()
-            target.copyPixelsFromBuffer(buffer)
-            return
-        }
-        val tight = tightRows?.takeIf { it.capacity() == rowBytes * height }
-            ?: ByteBuffer.allocateDirect(rowBytes * height).also { tightRows = it }
-        tight.clear()
-        for (row in 0 until height) {
-            buffer.limit(row * rowStride + rowBytes)
-            buffer.position(row * rowStride)
-            tight.put(buffer)
-        }
-        tight.rewind()
-        target.copyPixelsFromBuffer(tight)
     }
 
     // Frame thread. Repaints only the pointer's old and new spots.
@@ -278,13 +239,8 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
         cursorRepaintPending.set(false)
         val target = frame ?: return
         val changed = mutableListOf<Rect>()
-        drawnCursorBounds?.let { old ->
-            // Put back what the pointer covered.
-            patchRect.set(0, 0, old.width(), old.height())
-            canvas?.drawBitmap(underCursor, patchRect, old, copyExactly)
-            changed += old
-        }
-        drawnCursorBounds = null
+        // Put back what the pointer covered.
+        canvas?.let { cursor.erase(it) }?.let { changed += it }
         drawCursor(target)?.let { changed += it }
         if (changed.isNotEmpty()) deliver(target, changed)
     }
@@ -292,23 +248,7 @@ class VirtualScreen(context: Context, private val sink: FrameSink, initialSize: 
     /** Saves the pixels the pointer will cover, then draws it. */
     private fun drawCursor(target: Bitmap): Rect? {
         if (!pointerVisible) return null
-        val x = cursorX
-        val y = cursorY
-        val shape = cursorShape
-        val bounds = cursor.bounds(x, y, target.width, target.height, shape)
-        if (bounds.isEmpty) return null
-        patchRect.set(0, 0, bounds.width(), bounds.height())
-        underCursorCanvas.drawBitmap(target, bounds, patchRect, copyExactly)
-        canvas?.let { cursor.draw(it, x, y, shape) }
-        drawnCursorBounds = bounds
-        return bounds
-    }
-
-    // Room for the pixels under the largest shape away from the frame's edges, where its bounds
-    // are clipped, with a pixel for rounding.
-    private fun patchFor(cursor: PointerCursor): Bitmap {
-        val (width, height) = cursor.largestSize()
-        return Bitmap.createBitmap(width + 1, height + 1, Bitmap.Config.ARGB_8888)
+        return canvas?.let { cursor.draw(target, it, cursorX, cursorY, cursorShape) }
     }
 
     private fun deliver(target: Bitmap, changed: List<Rect>?) {

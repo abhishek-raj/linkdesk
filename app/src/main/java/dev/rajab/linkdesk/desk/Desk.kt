@@ -13,6 +13,7 @@ import dev.rajab.linkdesk.display.FrameSize
 import dev.rajab.linkdesk.displaylink.DisplayLinkOutput
 import dev.rajab.linkdesk.displaylink.MonitorInfo
 import dev.rajab.linkdesk.input.MouseSample
+import dev.rajab.linkdesk.mirror.PhoneMirror
 import dev.rajab.linkdesk.session.SessionManager
 import dev.rajab.linkdesk.session.SessionState
 import dev.rajab.linkdesk.session.TerminalEntry
@@ -29,8 +30,9 @@ data class DeskState(val screens: List<DeskScreen>, val focused: String) {
 }
 
 /**
- * Puts LinkDesk's terminal and browser windows on the screens: each monitor, or the phone's
- * preview while there is none, shows at most one of them, at that screen's size. The focused
+ * Puts LinkDesk's terminal and browser windows, and the phone's own screen, on the screens: each
+ * monitor, or the phone's preview while there is none, shows at most one of them, at that
+ * screen's size (the phone's screen only on a monitor). The focused
  * screen gets the keyboard, and is what the phone's preview and screenshots show. The mouse goes
  * to the screen under the pointer, which moves across screens side by side; clicking a screen
  * focuses it. Items on no screen keep running, unseen.
@@ -43,6 +45,7 @@ class Desk(
     private val focusedOutput: FrameSink,
     private val terminals: Terminals,
     private val browser: BrowserController,
+    private val phoneMirror: PhoneMirror,
     /** Opens a terminal for Ctrl+Alt+T: the first one if it is not connected, else a new one. */
     private val openTerminal: () -> TerminalEntry,
 ) : BrowserController.Placement {
@@ -74,9 +77,18 @@ class Desk(
     private var pointerItem: DeskItem? = null
     private var heldButtons = 0
 
+    // Why a monitor shows its card instead of the phone's screen, until it shows something again.
+    private val cardNotes = mutableMapOf<String, String>()
+
     init {
         browser.placement = this
         layout.show(TERMINAL)
+        // Mirroring ended (refused, stopped, failed): the monitor shows its card, saying why.
+        phoneMirror.onEnded = { screen, note ->
+            if (layout.screenOf(DeskItem.PhoneScreen) == screen) layout.remove(DeskItem.PhoneScreen)
+            cardNotes[screen] = note
+            apply()
+        }
         apply()
     }
 
@@ -181,7 +193,7 @@ class Desk(
         apply()
     }
 
-    /** Shows [source] on the focused screen; the browser starts if needed. */
+    /** Shows [source] on the focused screen; the browser starts if needed, the phone's screen asks first. */
     fun showOnFocused(source: ContentSource) {
         when (source) {
             ContentSource.TERMINAL -> {
@@ -194,9 +206,14 @@ class Desk(
                 if (layout.focusedItem is DeskItem.BrowserWindow) return
                 layout.show(DeskItem.BrowserWindow(browser.windowToShow().id))
             }
+            // Only on a monitor, never in the phone's preview.
+            ContentSource.PHONE -> layout.show(DeskItem.PhoneScreen)
         }
         apply()
     }
+
+    /** Takes the phone's screen off its monitor, which then shows its card, saying so. */
+    fun stopPhoneScreen() = phoneMirror.stop()
 
     /** Shows [item] on [screen], or nothing there if [item] is null. */
     fun show(screen: String, item: DeskItem?) {
@@ -262,25 +279,34 @@ class Desk(
 
     /**
      * Handles the desk's own shortcuts: Ctrl+Alt+Shift+←/→ moves the keyboard to the previous or
-     * next screen, Ctrl+Alt+Shift+PgUp/PgDn moves the focused item there, and Ctrl+Alt+T opens a
-     * terminal there. Returns whether [event] was one of them (its release too).
+     * next screen, Ctrl+Alt+Shift+PgUp/PgDn moves the focused item there, Ctrl+Alt+T opens a
+     * terminal there and Ctrl+Alt+P shows the phone's screen there. Returns whether [event] was
+     * one of them (its release too).
      */
     fun onShortcut(event: KeyEvent): Boolean {
-        if (!event.isCtrlPressed || !event.isAltPressed) return false
-        val shift = event.isShiftPressed
-        val action: (() -> Unit) = when {
-            shift && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> { -> layout.moveFocus(-1) }
-            shift && event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> { -> layout.moveFocus(1) }
-            shift && event.keyCode == KeyEvent.KEYCODE_PAGE_UP -> { -> layout.moveFocusedItem(-1) }
-            shift && event.keyCode == KeyEvent.KEYCODE_PAGE_DOWN -> { -> layout.moveFocusedItem(1) }
-            !shift && event.keyCode == KeyEvent.KEYCODE_T -> { -> layout.show(DeskItem.Terminal(openTerminal().number)) }
-            else -> return false
-        }
+        val action = shortcut(event) ?: return false
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             action()
             apply()
         }
         return true
+    }
+
+    /** Whether [event] is one of the desk's shortcuts (see [onShortcut]). */
+    fun isShortcut(event: KeyEvent): Boolean = shortcut(event) != null
+
+    private fun shortcut(event: KeyEvent): (() -> Unit)? {
+        if (!event.isCtrlPressed || !event.isAltPressed) return null
+        val shift = event.isShiftPressed
+        return when {
+            shift && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> { -> layout.moveFocus(-1) }
+            shift && event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> { -> layout.moveFocus(1) }
+            shift && event.keyCode == KeyEvent.KEYCODE_PAGE_UP -> { -> layout.moveFocusedItem(-1) }
+            shift && event.keyCode == KeyEvent.KEYCODE_PAGE_DOWN -> { -> layout.moveFocusedItem(1) }
+            !shift && event.keyCode == KeyEvent.KEYCODE_T -> { -> layout.show(DeskItem.Terminal(openTerminal().number)) }
+            !shift && event.keyCode == KeyEvent.KEYCODE_P -> { -> layout.show(DeskItem.PhoneScreen) }
+            else -> null
+        }
     }
 
     /** Sends [screen]'s current picture again, whole. Any thread. */
@@ -342,7 +368,8 @@ class Desk(
         focusedScreen = layout.focused
         screenSinks.keys.retainAll(layout.screens.toSet())
         val windows = browser.windowsState.value.windows
-        val items = terminals.list.value.map { DeskItem.Terminal(it.number) } + windows.map { DeskItem.BrowserWindow(it.id) }
+        val items = terminals.list.value.map { DeskItem.Terminal(it.number) } + windows.map { DeskItem.BrowserWindow(it.id) } +
+            DeskItem.PhoneScreen
         var anyWindowSeen = false
         for (item in items) {
             val screen = layout.screenOf(item)
@@ -362,6 +389,7 @@ class Desk(
                     window.setShown(seen)
                     anyWindowSeen = anyWindowSeen || seen
                 }
+                DeskItem.PhoneScreen -> phoneMirror.place(screen, size, sink, monitors.firstOrNull { it.id == screen }?.mode?.refreshHz)
             }
             val now = screen to size
             if (placed[item] != now) {
@@ -374,6 +402,9 @@ class Desk(
         browser.setVisible(anyWindowSeen)
         browser.setFocusedWindow(focusedWindow)
         monitors.forEach { displayLink.setContent(it.id, layout.itemOn(it.id) != null) }
+        // A note stays on a monitor's card until it shows something again, or goes away.
+        cardNotes.keys.retainAll { screen -> monitors.any { it.id == screen } && layout.itemOn(screen) == null }
+        monitors.forEach { displayLink.setCardNote(it.id, cardNotes[it.id]) }
         // Keys and buttons held when the keyboard moves on would otherwise stay held in the item
         // that had it.
         val focusedItem = layout.focusedItem
@@ -397,6 +428,7 @@ class Desk(
         _focusedSource.value = when (layout.focusedItem) {
             is DeskItem.Terminal -> ContentSource.TERMINAL
             is DeskItem.BrowserWindow -> ContentSource.BROWSER
+            DeskItem.PhoneScreen -> ContentSource.PHONE
             null -> null
         }
         _state.value = DeskState(
@@ -416,6 +448,7 @@ class Desk(
         when (item) {
             is DeskItem.Terminal -> terminals.get(item.number)?.session?.sendMouse(sample)
             is DeskItem.BrowserWindow -> windowFor(item)?.input?.onMouse(sample)
+            DeskItem.PhoneScreen -> phoneMirror.onMouse(sample)
         }
     }
 
@@ -423,6 +456,7 @@ class Desk(
         when (item) {
             is DeskItem.Terminal -> terminals.get(item.number)?.session?.warpPointer(x, y)
             is DeskItem.BrowserWindow -> windowFor(item)?.input?.warpTo(x, y)
+            DeskItem.PhoneScreen -> phoneMirror.warpTo(x, y)
         }
     }
 
@@ -430,6 +464,7 @@ class Desk(
         when (item) {
             is DeskItem.Terminal -> terminals.get(item.number)?.session?.hidePointer()
             is DeskItem.BrowserWindow -> windowFor(item)?.input?.hidePointer()
+            DeskItem.PhoneScreen -> phoneMirror.hidePointer()
         }
     }
 
@@ -437,6 +472,7 @@ class Desk(
         when (item) {
             is DeskItem.Terminal -> terminals.get(item.number)?.session?.releasePointer()
             is DeskItem.BrowserWindow -> windowFor(item)?.input?.release()
+            DeskItem.PhoneScreen -> phoneMirror.release()
         }
     }
 
@@ -445,6 +481,7 @@ class Desk(
             is DeskItem.Terminal -> terminals.get(item.number)?.session?.requestRedraw()
             // The window list is read on the main thread; screen redraws are thread-safe.
             is DeskItem.BrowserWindow -> windowFor(item)?.screen?.requestRedraw()
+            DeskItem.PhoneScreen -> phoneMirror.screen.requestRedraw()
         }
     }
 

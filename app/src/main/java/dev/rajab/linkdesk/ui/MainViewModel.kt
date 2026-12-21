@@ -8,6 +8,7 @@ import dev.rajab.linkdesk.browser.BrowserSession
 import dev.rajab.linkdesk.browser.BrowserWindows
 import dev.rajab.linkdesk.browser.Download
 import dev.rajab.linkdesk.browser.Extensions
+import dev.rajab.linkdesk.mirror.PhoneMirror
 import dev.rajab.linkdesk.display.PointerSize
 import dev.rajab.linkdesk.desk.DeskItem
 import dev.rajab.linkdesk.desk.DeskState
@@ -57,6 +58,17 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.Eagerly, container.monitorSettings.settings.value.modes)
     val browserSession: StateFlow<BrowserSession?> = container.browser.selectedTab
     val browserWindows: StateFlow<BrowserWindows> = container.browser.windowsState
+
+    /** The phone's own screen on a monitor: whether it is asked for or shown, and where. */
+    val phoneMirror: StateFlow<PhoneMirror.State> = container.phoneMirror.state
+
+    /** Whether the mouse on the phone's screen becomes touches (the input capture service runs). */
+    val phoneGesturesAvailable: StateFlow<Boolean> = container.phoneGestures.available
+
+    /** Whether this build turns the mouse into touches at all (it has the input capture service). */
+    val phoneMirrorControls: Boolean get() = container.phoneMirror.controlsPhone
+
+    fun stopPhoneMirror() = container.phoneMirror.stop()
 
     /** The browser's extensions, uBlock Origin among them. */
     val extensions: Extensions get() = container.browser.extensions
@@ -240,6 +252,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 "${container.terminals.debugSummary()}\n" +
                 "outputs=${container.outputTimingSummary()}\n" +
                 "source=${contentSource.value} desk=${deskState.value}\n${container.browser.debugSummary()}\n" +
+                "${container.phoneMirror.debugSummary()}\n" +
                 "displaylink=${displayLinkState.value}\n" +
                 "displaylink adapter: ${container.displayLink.adapterSummary()}\n" +
                 "displaylink frames: ${container.displayLink.frameSummary()}\n" +

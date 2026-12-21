@@ -110,6 +110,7 @@ fun TouchpadScreen(
                 status = when {
                     !available -> stringResource(R.string.touchpad_nothing_to_control)
                     shown == ContentSource.BROWSER -> stringResource(R.string.touchpad_controls_browser)
+                    shown == ContentSource.PHONE -> stringResource(R.string.touchpad_controls_phone)
                     else -> stringResource(R.string.touchpad_controls_terminal)
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth(),

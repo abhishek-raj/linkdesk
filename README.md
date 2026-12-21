@@ -90,7 +90,8 @@ include the SDK's `LICENSE` and `NOTICE` (it contains Mbed TLS, Apache-2.0), and
 ## Use
 
 On first start, LinkDesk shows what each feature needs (accessibility for keyboard and mouse
-capture, notifications for the capture notice, USB access for the monitor) with buttons to
+capture, notifications for the capture and screen-sharing notices, USB access for the
+monitor) with buttons to
 allow each. The **Permissions** page at the top of the app shows the same at any time, and
 explains Android's "restricted settings" step for apps not installed from Google Play.
 
@@ -196,9 +197,10 @@ explains Android's "restricted settings" step for apps not installed from Google
     or Ctrl+Alt+Esc gives the mouse back to the phone.
 11. **Several monitors.** Every connected DisplayLink adapter and every output of a dock is
     used: a dual-output dock and a single adapter make three monitors. Each monitor shows one
-    thing: a terminal, a browser window, or nothing (then it shows its number). On the phone,
-    each monitor has a row: tap **Monitor N** to give it the keyboard and the phone's preview,
-    pick what it shows (a terminal, **New terminal**, a browser window, or nothing), its
+    thing: a terminal, a browser window, the phone's own screen, or nothing (then it shows its
+    number). On the phone, each monitor has a row: tap **Monitor N** to give it the keyboard and
+    the phone's preview, pick what it shows (a terminal, **New terminal**, a browser window,
+    **Phone screen**, or nothing), its
     resolution, and its place with **←** and **→**; **Identify** shows every monitor's number
     and name on it for a few seconds.
     - Monitors sit side by side, left to right: the pointer moves on to the next monitor at the
@@ -208,7 +210,7 @@ explains Android's "restricted settings" step for apps not installed from Google
       **Ctrl+Alt+Shift+PgUp/PgDn** moves what the focused monitor shows there, leaving the
       monitor it left empty; **Ctrl+Alt+T** opens a terminal on the focused monitor (terminal 1
       if it is not connected, else a new one with its own SSH connection, which closes when its
-      shell exits).
+      shell exits); **Ctrl+Alt+P** shows the phone's screen there.
     - In the browser, **Ctrl+N** opens a window on the same monitor, and **Ctrl+Alt+←/→**
       cycles through the windows no other monitor shows.
     - Order and content are remembered per setup, the set of monitors connected together. The
@@ -216,7 +218,29 @@ explains Android's "restricted settings" step for apps not installed from Google
       they had with it, and when it comes back it shows what it showed, if that is still
       open and on no other monitor. A set never seen before starts with the monitors in port
       order. Terminals other than the first do not survive restarting the app.
-12. **Font.** Terminals use JetBrains Mono Nerd Font, which has the icons Neovim plugins use.
+12. **Phone screen.** A monitor can show the phone's own screen, mirrored. Choosing **Phone
+    screen** for it (or Ctrl+Alt+P) asks on the phone first, with Android's screen-sharing
+    question, every time: each answer is good for one session. Meanwhile the monitor says what
+    it waits for; declined, it shows its number with a note saying so. The phone's screen is
+    shown whole, as large as fits without being enlarged, between black bars, and turns with
+    the phone. While it is shown, the phone says so at the top of LinkDesk's screen and in a
+    notification, both with **Stop**; Android shows its own screen-sharing indicator too.
+    Choosing something else for the monitor, unplugging it or Stop ends it. Apps that protect
+    their screen (banking, protected video, passwords) show black.
+    - With the input capture service (the usual APK), LinkDesk's pointer works the phone on
+      that monitor: a click taps, pressing and moving drags or swipes, holding still is a long
+      press (which a move turns into a drag, e.g. to move an icon), the wheel scrolls (a short
+      swipe per notch), the right button is Back and the middle one Home. Android lets no app
+      type into others, so while that monitor has the keyboard, a captured keyboard's keys go
+      on to the phone itself, as without LinkDesk; the desk's shortcuts still work. While one
+      of LinkDesk's own screens is in front on the phone (its touchpad above all, whose taps
+      would click the mirror again, endlessly), no touches are sent: a finger that is down
+      lifts, the right and middle buttons still go Back and Home, and the monitor and the
+      phone say so until the phone shows another app.
+    - In the no-accessibility APK nothing is injected: a mouse connected to the phone controls
+      it directly, with Android's own pointer, and LinkDesk draws no pointer on that monitor
+      (whether Android's own pointer shows in the picture depends on the phone).
+13. **Font.** Terminals use JetBrains Mono Nerd Font, which has the icons Neovim plugins use.
     Under **Font**, pick Android's own monospace font, or **Choose a font file…** for any
     .ttf or .otf file (to reuse Termux's: `cp ~/.termux/font.ttf ~/storage/downloads/` in
     Termux, then choose it).
@@ -242,6 +266,7 @@ external keyboard/mouse ─▶ InputCaptureService ─▶ SessionManager ─▶ 
 | `display` | Frame sinks (preview, screenshot, switchable outputs), monitor number cards, the pointer and its shapes |
 | `desk` | What each monitor shows, keyboard focus, the pointer across monitors, saved layouts |
 | `screen` | A private virtual display at the monitor's size, its frame copy and pointer, and input injection into its window |
+| `mirror` | The phone's own screen on a monitor: screen-capture permission, foreground service, letterboxed frames, mouse to touch gestures |
 | `browser` | GeckoView runtime and page, the browser window shown on the virtual display, desktop profile, extensions (install dialogs, toolbar buttons, popups, bundled uBlock Origin), bookmarks and history (`Places`, address suggestions) |
 | `displaylink` | USB permission and adapters, every monitor (detection, EDID identity, modes, on/off), frame output |
 | `app/src/main/cpp` | JNI bridge to DisplayLink Direct, libusb build, USB workarounds for non-rooted Android |
@@ -249,6 +274,22 @@ external keyboard/mouse ─▶ InputCaptureService ─▶ SessionManager ─▶ 
 
 Design notes:
 
+- **Phone screen** uses MediaProjection: a consent activity asks (on Android 14+ for the
+  whole display, `createConfigForDefaultDisplay`), then `MirrorService` goes into the foreground
+  with type `mediaProjection` before the projection is taken, as Android 14 requires. The
+  projection mirrors the phone's display into a virtual display already scaled to fit the
+  monitor (`MirrorLayout`), whose `ImageReader` frames are copied into a monitor-sized frame
+  between black bars, the pointer drawn on top as on other screens. Frames are taken at most
+  as often as the browser's limit and the monitor's refresh rate allow, and only the picture's
+  area is reported as changed; the DisplayLink output then sends only the tiles that changed.
+  Rotation is followed through the projection's `onCapturedContentResize` (Android 14+) and
+  the display's changes. The mouse on it is planned into gestures (`GesturePlanner`: tap,
+  continued stroke for drags and long presses, short swipes for the wheel, global Back and
+  Home) and dispatched through the accessibility service (`canPerformGestures`), each piece of
+  a continued stroke sent once the previous one is done, so the finger keeps up. Every
+  activity's resume and pause is counted (`ResumedActivities`): while any LinkDesk screen is
+  in front, `GestureGate` lets only Back and Home through, so the mirror can never tap
+  LinkDesk's own touchpad into clicking itself.
 - **Input capture** uses an accessibility service: it sees key events before apps and, on
   Android 14+, can consume mouse events. Key filtering is enabled only while a session is
   connected, and mouse interception only while capture is on. `KeyRouter` keeps every
@@ -474,7 +515,12 @@ forks. LinkDesk chooses getting fixes on the day they ship.
 - **Host keys:** trust on first use. A host's first key is remembered; a different key is
   refused until you tap **Forget saved host key**.
 - **Input capture:** the accessibility service reads no screen content and never records
-  which keys were typed; diagnostics only count keys.
+  which keys were typed; diagnostics only count keys. It performs gestures only for the mouse
+  on a monitor that shows the phone's screen.
+- **Phone screen:** captured only after Android's own question, answered on the phone each
+  time, and only while a monitor shows it; frames go to that monitor (and the phone's preview)
+  and are never stored. A notification and a card at the top of LinkDesk say it is shared,
+  with Stop. Secure windows stay black, as Android blanks them in every capture.
 - **To do:** keep the private key in Android's hardware-backed Keystore, and show the host
   key fingerprint for confirmation on first connection.
 
@@ -542,7 +588,13 @@ the old version's service attached after an update.
 - A mouse's back and forward buttons navigate the browser, but Android also sends them as
   Back/Forward to the phone's foreground app: they come from a mouse rather than a keyboard,
   and Android only lets accessibility services intercept keyboard keys.
-- Monitors are arranged in a single row; there is no vertical arrangement or mirroring.
+- Monitors are arranged in a single row; there is no vertical arrangement, and a monitor
+  cannot mirror another one (only the phone's screen).
+- Working the phone through its mirrored screen needs Android 14 or newer for the captured
+  mouse; before that the mouse reaches LinkDesk only through its touchpad screen, which is
+  then what the phone shows. Its own keyboard and Android's own pointer work as usual. The
+  phone's preview, when the monitor showing the phone has the keyboard, shows the phone's
+  screen, preview included.
   DisplayLink builds are arm64 only.
 - Frames are rendered and compressed on the CPU.
 - Google Play would require an accessibility-use declaration; the app is meant for

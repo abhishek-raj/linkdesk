@@ -21,6 +21,12 @@ class SavedDeskItemsTest {
     }
 
     @Test
+    fun thePhoneScreenIsSavedAndComesBack() {
+        assertEquals("phone", SavedDeskItems.encode(DeskItem.PhoneScreen, emptyList()))
+        assertEquals(Restore.Item(DeskItem.PhoneScreen), SavedDeskItems.decode("phone", emptyList()))
+    }
+
+    @Test
     fun nothingAndUnknownText() {
         assertEquals("none", SavedDeskItems.encode(null, emptyList()))
         assertEquals(Restore.Nothing, SavedDeskItems.decode("none", listOf(1)))

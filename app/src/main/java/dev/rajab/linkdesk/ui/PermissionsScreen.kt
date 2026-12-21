@@ -91,8 +91,8 @@ fun PermissionsScreen(
                 }
             }
 
-            // Only the accessibility service posts a notification.
-            if (BuildConfig.ACCESSIBILITY_SERVICE) {
+            // Capturing the keyboard and mouse, and showing the phone's screen, post notifications.
+            run {
                 PermissionCard(
                     title = stringResource(R.string.permission_notifications_title),
                     description = stringResource(R.string.permission_notifications_description),

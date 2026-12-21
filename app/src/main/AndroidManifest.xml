@@ -3,6 +3,9 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Showing the phone's own screen on a monitor (MediaProjection, while asked each time). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
     <!-- DisplayLink adapters are opened through UsbManager; the app also works without one. -->
     <uses-feature
@@ -46,6 +49,14 @@
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- Its own task, so asking to capture the screen does not bring LinkDesk's main screen up. -->
+        <activity
+            android:name=".mirror.MirrorConsentActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <activity
             android:name=".ui.PermissionsActivity"
             android:exported="false"
@@ -56,6 +67,11 @@
             android:exported="false"
             android:label="@string/touchpad_title"
             android:windowSoftInputMode="adjustResize" />
+
+        <service
+            android:name=".mirror.MirrorService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <service
             android:name=".input.InputCaptureService"

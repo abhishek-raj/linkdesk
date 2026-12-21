@@ -15,9 +15,17 @@ class InputRouter(private val desk: Desk) {
             // Terminals act on key presses only.
             is DeskItem.Terminal -> if (event.action == KeyEvent.ACTION_DOWN) desk.focusedTerminal?.sendKey(event.toKeyInput())
             is DeskItem.BrowserWindow -> desk.focusedWindow?.input?.onKey(event)
-            null -> Unit
+            // Android lets no app type into others; see [keysStayOnPhone].
+            DeskItem.PhoneScreen, null -> Unit
         }
     }
+
+    /**
+     * Whether a captured keyboard's [event] should go on to the phone itself rather than to
+     * LinkDesk: while the focused monitor shows the phone's screen, keys type into the phone's
+     * own focused app, as without LinkDesk; the desk's shortcuts still reach LinkDesk.
+     */
+    fun keysStayOnPhone(event: KeyEvent): Boolean = desk.focusedItem == DeskItem.PhoneScreen && !desk.isShortcut(event)
 
     /** Text with no key to type it, e.g. emoji from the on-screen keyboard. */
     fun onText(text: String) {
@@ -30,7 +38,7 @@ class InputRouter(private val desk: Desk) {
                 @Suppress("DEPRECATION")
                 KeyEvent(SystemClock.uptimeMillis(), text, KeyCharacterMap.VIRTUAL_KEYBOARD, 0),
             )
-            null -> Unit
+            DeskItem.PhoneScreen, null -> Unit
         }
     }
 

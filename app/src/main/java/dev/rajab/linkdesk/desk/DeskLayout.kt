@@ -5,6 +5,9 @@ sealed interface DeskItem {
     data class Terminal(val number: Int) : DeskItem
 
     data class BrowserWindow(val id: Int) : DeskItem
+
+    /** The phone's own screen, mirrored; only on a monitor, never in the phone's preview. */
+    data object PhoneScreen : DeskItem
 }
 
 /**
@@ -40,7 +43,9 @@ class DeskLayout {
         shown.keys.retainAll(newScreens.toSet())
         if (focused !in newScreens) {
             focused = newScreens.first()
-            if (focusedItem != null && focused !in shown && screenOf(focusedItem) == null) {
+            if (focusedItem != null && focused !in shown && screenOf(focusedItem) == null &&
+                !(focusedItem == DeskItem.PhoneScreen && focused == PHONE)
+            ) {
                 shown[focused] = focusedItem
             }
         }
@@ -48,7 +53,7 @@ class DeskLayout {
 
     /** Shows [item] on [screen], taking it off the screen it was on and hiding what [screen] showed. */
     fun show(item: DeskItem, screen: String = focused) {
-        if (screen !in screens) return
+        if (screen !in screens || (item == DeskItem.PhoneScreen && screen == PHONE)) return
         screenOf(item)?.let(shown::remove)
         shown[screen] = item
     }

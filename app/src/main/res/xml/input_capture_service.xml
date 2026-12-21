@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Event types are deliberately empty: the service only filters input and never reads screen content. -->
+<!-- Event types are deliberately empty: the service only filters input and never reads screen
+     content. Gestures turn the mouse on a monitor showing the phone's screen into touches. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityFeedbackType="feedbackGeneric"
+    android:canPerformGestures="true"
     android:canRequestFilterKeyEvents="true"
     android:description="@string/input_capture_service_description"
     android:isAccessibilityTool="false"
