@@ -21,6 +21,24 @@ class SavedDeskItemsTest {
     }
 
     @Test
+    fun privateWindowsAreSavedAsNothingAndNotCounted() {
+        // Window 5 is private: it is not among the saved windows, and its monitor shows nothing next time.
+        assertEquals("none", SavedDeskItems.encode(DeskItem.BrowserWindow(5), listOf(3, 7), setOf(5)))
+        assertEquals("browser:1", SavedDeskItems.encode(DeskItem.BrowserWindow(7), listOf(3, 7), setOf(5)))
+    }
+
+    @Test
+    fun aSavedWindowIsFoundAmongTheNormalWindowsOnly() {
+        // Windows 3 and 7 are normal, 5 is private and sits between them.
+        val windows = listOf(3 to false, 5 to true, 7 to false)
+        val saved = SavedDeskItems.encode(DeskItem.BrowserWindow(7), listOf(3, 7), setOf(5))
+        assertEquals("browser:1", saved)
+        val restore = SavedDeskItems.decode(saved!!, emptyList()) as Restore.BrowserWindow
+        assertEquals(7 to false, SavedDeskItems.savedWindow(windows, restore.index) { it.second })
+        assertNull(SavedDeskItems.savedWindow(windows, 2) { it.second })
+    }
+
+    @Test
     fun thePhoneScreenIsSavedAndComesBack() {
         assertEquals("phone", SavedDeskItems.encode(DeskItem.PhoneScreen, emptyList()))
         assertEquals(Restore.Item(DeskItem.PhoneScreen), SavedDeskItems.decode("phone", emptyList()))

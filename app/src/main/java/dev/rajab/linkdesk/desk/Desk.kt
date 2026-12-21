@@ -118,7 +118,8 @@ class Desk(
                 is SavedDeskItems.Restore.Item -> restore.item
                 is SavedDeskItems.Restore.BrowserWindow -> {
                     browser.start()
-                    browser.windowsState.value.windows.getOrNull(restore.index)?.let { DeskItem.BrowserWindow(it.id) } ?: continue
+                    val window = SavedDeskItems.savedWindow(browser.windowsState.value.windows, restore.index) { it.isPrivate } ?: continue
+                    DeskItem.BrowserWindow(window.id)
                 }
             }
             if (item == null) {

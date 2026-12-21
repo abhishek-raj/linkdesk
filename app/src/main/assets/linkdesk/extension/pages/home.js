@@ -12,6 +12,7 @@ function fill(section, container, entries) {
 }
 
 places("home").then((answer) => {
+  document.getElementById("private").hidden = !answer.private;
   fill(document.getElementById("top"), document.getElementById("topSites"), answer.topSites || []);
   fill(document.getElementById("recent"), document.getElementById("bookmarks"), answer.bookmarks || []);
 });

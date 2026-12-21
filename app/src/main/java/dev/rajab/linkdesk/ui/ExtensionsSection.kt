@@ -68,6 +68,10 @@ fun ExtensionsSection(extensions: Extensions, onBrowserNeeded: () -> Unit) {
                 }
                 Switch(checked = extension.enabled, onCheckedChange = { extensions.setEnabled(extension.id, it) })
             }
+            Row(Modifier.fillMaxWidth().padding(start = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.settings_extension_private), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Switch(checked = extension.allowedInPrivate, onCheckedChange = { extensions.setAllowedInPrivate(extension.id, it) })
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 if (extension.optionsUrl != null) {
                     TextButton(onClick = { inBrowser { extensions.openOptions(extension.id) } }, enabled = extension.enabled) {

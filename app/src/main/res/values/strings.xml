@@ -319,4 +319,14 @@
     <string name="mirror_notification_title">The phone\'s screen is shown on a monitor</string>
     <string name="mirror_notification_text">Everything on the phone\'s screen shows there. Tap Stop to end.</string>
     <string name="mirror_linkdesk_in_front">LinkDesk is on the phone screen, so clicks on the mirror are not passed to it. Use a mouse, or switch the phone to another app.</string>
+    <string name="settings_extension_private">Allow in private windows</string>
+    <string name="menu_open_link_private_window">Open link in new private window</string>
+    <string name="menu_new_tab">New tab (Ctrl+T)</string>
+    <string name="menu_new_window">New window (Ctrl+N)</string>
+    <string name="menu_new_private_window">New private window (Ctrl+Shift+P)</string>
+    <string name="private_window">Private window: nothing from it is saved</string>
+    <string name="screen_private_window">Private window %1$d</string>
+    <string name="preview_private">A private window is on this monitor, so the phone does not preview it.</string>
+    <string name="browser_private_window">Private window %1$d</string>
+    <string name="browser_private_window_shown">Private window %1$d, on the focused screen</string>
 </resources>

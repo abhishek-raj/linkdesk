@@ -19,13 +19,20 @@ class PlacesBridge(private val context: Context, private val places: Places) {
     private val dayFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)
     private val timeFormat = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
 
-    fun handle(request: JSONObject): GeckoResult<Any> {
+    /** Answers [request] from one of the browser's pages, in a private window if [private]. */
+    fun handle(request: JSONObject, private: Boolean): GeckoResult<Any> {
         val result = GeckoResult<Any>()
         val reply = { value: JSONObject -> result.complete(message(value)) }
         val done = { reply(JSONObject().put("ok", true)) }
         when (request.optString("op")) {
+            // A private window's new tab shows no top sites, which come from browsing.
             "home" -> places.home { top, recent ->
-                reply(JSONObject().put("topSites", entries(top)).put("bookmarks", bookmarks(recent)))
+                reply(
+                    JSONObject()
+                        .put("private", private)
+                        .put("topSites", entries(if (private) emptyList() else top))
+                        .put("bookmarks", bookmarks(recent)),
+                )
             }
             "bookmarks" -> places.bookmarks(request.optString("query")) { reply(JSONObject().put("items", bookmarks(it))) }
             "updateBookmark" -> {

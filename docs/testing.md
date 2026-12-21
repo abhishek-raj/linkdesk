@@ -229,45 +229,94 @@ happen; note the step number of anything that does not.
 66. The built-in extension still works: middle-click / Ctrl+click a link opens a new tab;
     Ctrl+plus zooms; right-click on the page shows the menu; Ctrl+C/V in a page.
 
+## Private windows
+
+67. Ctrl+Shift+P in a browser window on monitor 2, the mask button right of the tab strip's +
+    (its tooltip says "New private window (Ctrl+Shift+P)"), and the library button's menu → New
+    private window: each opens a new window on that same monitor with a purple tab strip and
+    toolbar and a mask at the left of the tabs. Right-click the + (a mouse's right button, or
+    Right on the touchpad): a menu with New tab, New window, New private window; ↓/↑ and Enter
+    choose, Esc closes; the right-click itself opens no tab. Its new-tab page says LinkDesk
+    won't save history, cookies or form data, and shows no top sites. Ctrl+T opens another
+    private tab; a middle-click, Ctrl+click, a page's new window and "Open link in new window"
+    stay private (no "private" entry in its link menu). Ctrl+N from it opens a normal window.
+    A link's menu in a normal window has "Open link in new private window".
+68. Two monitors: a private window on monitor 1 and a normal one on monitor 2 (Ctrl+Alt+Shift+
+    PgDn moves windows): each keeps its own colours; the phone's monitor rows say "Private
+    window N" and the Browser card "Private window N". Give monitor 1 the keyboard: the phone's
+    preview shows "A private window is on this monitor…" instead of the picture; monitor 2: the
+    preview is back. Unplug all monitors with the private window focused: the phone's preview
+    shows it (it is the only screen).
+69. Nothing saved: in the private window visit two sites, zoom one (Ctrl+plus), close a tab.
+    Ctrl+H in a normal window: neither visit is in the history; typing the site in a normal
+    window's address bar suggests nothing new; the zoom is not applied there. Ctrl+Shift+T in
+    the private window reopens the closed tab; after the window is closed it is gone.
+70. Cookies and storage: sign in to a site in the private window; a normal window is not signed
+    in. Close every private window (Ctrl+Shift+W), open a new one: not signed in any more. With
+    two private windows on two monitors, closing one keeps the other signed in.
+71. Force stop and reopen: only the normal windows come back; a monitor that showed a private
+    window shows its number (nothing), the others what they showed. With windows normal 1,
+    private 2, normal 3 on three monitors (or two, moving them), unplug and replug the monitor
+    that showed normal 3: it shows normal 3 again, never the private window.
+72. Ctrl+D in a private window bookmarks the page (it stays bookmarked). A download saves the
+    file, and nothing about it appears in the history. Its file name shows in the private
+    window's download bar but not in a normal window's on the other monitor, nor in the
+    phone's Downloads card; after the last private window closes it is gone from the lists
+    (the file is still in Downloads/LinkDesk). Copy diagnostics with the private window shown:
+    its page reads `page=<private> …` with no address or title, and a failed "Save link" from
+    it leaves no address in the report's log. Right-click → Save image on a site where
+    you are signed in only in a normal window: from the private window it is saved as a
+    signed-out visitor gets it, and the normal window stays signed in.
+73. Close every normal window, then the private one: a normal window with a new tab takes its
+    place on that monitor.
+74. Extensions: uBlock Origin's button shows in the private window and blocks ads there; Dark
+    Reader's does not, until the phone's Extensions card → Dark Reader → "Allow in private
+    windows" is on (its button then appears there at once; off: it goes). Its Options open in a
+    normal window. Add an extension that opens a welcome page from a private window: the
+    welcome page opens in a normal window, put on that monitor if it was on none.
+75. A DRM site (e.g. a streaming service) in a private window asks each time it is opened in a
+    new private tab, even after allowing it.
+76. Phone screen on another monitor while a private window is shown: mirroring works as before.
+
 ## Phone screen
 
-67. Monitor 2's row → **Phone screen**: monitor 2 says "Allow sharing the phone's screen" and
+77. Monitor 2's row → **Phone screen**: monitor 2 says "Allow sharing the phone's screen" and
     Android's screen-sharing question shows on the phone, for the entire screen (Android 14+:
     no single-app choice). Decline: monitor 2 shows its number with a note that it was
     declined; the phone's row says Nothing. Choose Phone screen again: it asks again.
-68. Allow: within a second monitor 2 shows the phone's screen, centred between black bars, as
+78. Allow: within a second monitor 2 shows the phone's screen, centred between black bars, as
     large as fits (never enlarged), sharp. LinkDesk shows a card "The phone's screen is shown on
     monitor 2" with Stop, a notification says so with Stop, and Android shows its own
     screen-sharing indicator. Use the phone by hand: the monitor follows smoothly; a still
     screen costs little (Copy diagnostics: "phone mirror" frames/s near 0 when nothing moves,
     on Android versions that only send changed frames).
-69. Turn the phone to landscape and back (auto-rotate on, in an app that turns): the picture
+79. Turn the phone to landscape and back (auto-rotate on, in an app that turns): the picture
     turns and refills the monitor each time, without stretching.
-70. Captured mouse (Android 14+, capture on), pointer on monitor 2: LinkDesk's pointer moves
+80. Captured mouse (Android 14+, capture on), pointer on monitor 2: LinkDesk's pointer moves
     over the picture and its bars. A click on an app icon opens it; press, move and release
     scrolls a list or swipes between home pages; press and hold still on an icon for a
     second: its long-press menu shows while held, and moving then drags the icon; the wheel
     scrolls a list (one notch a short step, either way); right-click goes Back, middle-click
     goes Home. A click on a black bar does nothing. A quick drag and release flings a list.
-71. While monitor 2 has the keyboard (Ctrl+Alt+Shift+← or →, or click on it): typing on the
+81. While monitor 2 has the keyboard (Ctrl+Alt+Shift+← or →, or click on it): typing on the
     captured keyboard types into the phone's focused text field directly (the phone's own
     keyboard behaviour), Ctrl+Alt+Shift+← still moves the keyboard to monitor 1, and Ctrl+Alt+Esc
     still releases capture. The card on the phone says LinkDesk cannot type into the phone.
-72. Move the pointer back to monitor 1 mid-drag: the finger lifts (the drag ends where it was).
+82. Move the pointer back to monitor 1 mid-drag: the finger lifts (the drag ends where it was).
     Ctrl+Alt+Shift+PgUp moves the phone's screen to monitor 1 (monitor 2 shows its number,
     without a note); Ctrl+Alt+P on monitor 2 brings it back there (asking again only if it
     had ended).
-73. Open a banking app or a protected video: it shows black on the monitor, as expected.
-74. Stop it each way, one at a time, choosing Phone screen again between them: Stop on the
+83. Open a banking app or a protected video: it shows black on the monitor, as expected.
+84. Stop it each way, one at a time, choosing Phone screen again between them: Stop on the
     phone's card; Stop in the notification; Android's own stop (status bar chip or quick
     settings); choosing a terminal for monitor 2; unplugging monitor 2. Each time the
     capture ends at once (notification and indicator go), and monitor 2 shows its number with
     "Sharing the phone's screen stopped" (or, after choosing a terminal, the terminal).
-75. Force stop with the phone's screen on monitor 2, reopen LinkDesk, and reconnect the dock:
+85. Force stop with the phone's screen on monitor 2, reopen LinkDesk, and reconnect the dock:
     monitor 2 asks again for permission (it does not share by itself). With LinkDesk in the
     background and the capture service off, if the question cannot be shown, monitor 2 shows
     "could not ask" after about ten seconds.
-76. No feedback loop: with the phone's screen on monitor 2, open **Open touchpad and keyboard**
+86. No feedback loop: with the phone's screen on monitor 2, open **Open touchpad and keyboard**
     on the phone and use its touchpad to put LinkDesk's pointer on monitor 2. Monitor 2 shows
     a red strip at the bottom: "LinkDesk is on the phone screen, so clicks on the mirror are
     not passed to it…", and the card on LinkDesk's main screen says the same. Tap the touchpad
@@ -277,7 +326,7 @@ happen; note the step number of anything that does not.
     phone to another app (Home on the phone, or a captured mouse's middle button): the strip
     goes, and clicks on the mirror tap the phone again. Start a long press on the mirror with a
     captured mouse, then open LinkDesk on the phone by hand: the finger lifts at once.
-77. Turn LinkDesk input capture off in Accessibility settings while the phone's screen shows:
+87. Turn LinkDesk input capture off in Accessibility settings while the phone's screen shows:
     the card says to turn it on to work the phone with the mouse; the picture keeps going.
 
 ## Needs more hardware
@@ -288,7 +337,7 @@ happen; note the step number of anything that does not.
 - The no-accessibility build: installs without Play Protect blocking it; keyboard, mouse and
   touchpad work from the touchpad screen.
 - The no-accessibility build, phone screen: Phone screen asks and shows the phone as in steps
-  67-69 and 74. LinkDesk injects nothing and draws no pointer on that monitor; the card says
+  77-79 and 84. LinkDesk injects nothing and draws no pointer on that monitor; the card says
   "Your mouse controls the phone directly". With a mouse connected to the phone (and the
   touchpad screen closed), Android's own pointer works the phone. **Check and note here
   whether Android's own pointer shows in the picture on the monitor** (it is drawn by Android

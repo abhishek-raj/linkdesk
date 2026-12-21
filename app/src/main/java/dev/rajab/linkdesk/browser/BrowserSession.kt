@@ -56,6 +56,9 @@ class BrowserSession(
     openedByGecko: Boolean = false,
 ) : Closeable {
     interface Host {
+        /** Whether the tab is in a private window: it saves nothing, see [PrivateBrowsing]. */
+        val isPrivate: Boolean
+
         /** The page asked for a new window; returns the new tab, which GeckoView opens and loads. */
         fun onNewTab(opener: BrowserSession): BrowserSession
 
@@ -85,8 +88,8 @@ class BrowserSession(
         /** The bookmarks and history, shared by every window. */
         val places: Places
 
-        /** A request from one of the browser's own pages (home, bookmarks, history). */
-        fun onPlacesRequest(request: JSONObject): GeckoResult<Any>
+        /** A request from one of the browser's own pages (home, bookmarks, history), in a private window if [private]. */
+        fun onPlacesRequest(request: JSONObject, private: Boolean): GeckoResult<Any>
 
         /** The page in [tab] changed the pointer's shape. */
         fun onPointerIconChange(tab: BrowserSession)
@@ -128,8 +131,12 @@ class BrowserSession(
     // Gecko's latest saved state: history, scroll position and form data.
     private var sessionState: GeckoSession.SessionState? = null
 
+    /** Whether this is a private tab, whose cookies, cache and site data Gecko keeps in memory only. */
+    val isPrivate: Boolean = host.isPrivate
+
     val session = GeckoSession(
         GeckoSessionSettings.Builder()
+            .usePrivateMode(isPrivate)
             .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_DESKTOP)
             // Has no effect while DesktopProfile turns meta viewports off: pages are as wide as the window.
             .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_DESKTOP)
@@ -146,7 +153,9 @@ class BrowserSession(
 
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 _page.update { it.copy(title = title.orEmpty()) }
-                page.value.url.takeIf(VisitFilter::isWeb)?.let { host.places.setTitle(it, title.orEmpty()) }
+                if (PrivateBrowsing.keeps(PrivateBrowsing.Kept.TITLES, isPrivate)) {
+                    page.value.url.takeIf(VisitFilter::isWeb)?.let { host.places.setTitle(it, title.orEmpty()) }
+                }
                 host.onChanged(this@BrowserSession)
             }
 
@@ -219,7 +228,8 @@ class BrowserSession(
         }
         session.historyDelegate = object : GeckoSession.HistoryDelegate {
             override fun onVisited(session: GeckoSession, url: String, lastVisitedURL: String?, flags: Int): GeckoResult<Boolean> {
-                val record = VisitFilter.shouldRecord(url, flags)
+                // Private tabs record nothing; their links still show visited from the history.
+                val record = PrivateBrowsing.keeps(PrivateBrowsing.Kept.VISITS, isPrivate) && VisitFilter.shouldRecord(url, flags)
                 if (record) host.places.recordVisit(url)
                 return GeckoResult.fromValue(record)
             }
@@ -294,7 +304,7 @@ class BrowserSession(
                     val request = message as? JSONObject ?: return null
                     // Only the browser's own pages may read and change bookmarks and history.
                     if (request.optString("type") == "places") {
-                        return if (isOwnPage(sender)) host.onPlacesRequest(request) else null
+                        return if (isOwnPage(sender)) host.onPlacesRequest(request, isPrivate) else null
                     }
                     val url = request.optString("url")
                     // Only web addresses: pages must not get other schemes opened this way.

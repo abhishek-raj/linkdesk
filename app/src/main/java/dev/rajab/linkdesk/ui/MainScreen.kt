@@ -64,6 +64,7 @@ import dev.rajab.linkdesk.browser.BrowserSession
 import dev.rajab.linkdesk.browser.BrowserWindows
 import dev.rajab.linkdesk.browser.Download
 import dev.rajab.linkdesk.desk.DeskItem
+import dev.rajab.linkdesk.desk.DeskLayout
 import dev.rajab.linkdesk.mirror.PhoneMirror
 import dev.rajab.linkdesk.displaylink.MonitorInfo
 import dev.rajab.linkdesk.displaylink.OffMonitor
@@ -179,7 +180,16 @@ fun MainScreen(
                     onChange = viewModel::setSaveBattery,
                 )
                 val frameSize = deskState.focusedScreen?.size ?: displaySize ?: settings.outputSize
-                FramePreview(previewSink, frameSize.width, frameSize.height)
+                // A private window on a monitor is not shown on the phone too. Without monitors the
+                // preview is the browser's only screen, so it shows there.
+                val focused = deskState.focusedScreen
+                val privateOnMonitor = focused != null && focused.id != DeskLayout.PHONE &&
+                    (focused.item as? DeskItem.BrowserWindow)?.let { item -> browserWindows.windows.firstOrNull { it.id == item.id }?.isPrivate } == true
+                if (privateOnMonitor) {
+                    Text(stringResource(R.string.preview_private), style = MaterialTheme.typography.bodySmall)
+                } else {
+                    FramePreview(previewSink, frameSize.width, frameSize.height)
+                }
             }
             SectionCard(stringResource(R.string.browser_title)) {
                 BrowserSection(
@@ -570,12 +580,18 @@ private fun ScreenItemPicker(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val windowNumber = { id: Int -> windows.windows.indexOfFirst { it.id == id } + 1 }
+    // Private windows say so, as the monitor's purple toolbar does.
+    @Composable
+    fun windowLabel(id: Int): String {
+        val private = windows.windows.firstOrNull { it.id == id }?.isPrivate == true
+        return stringResource(if (private) R.string.screen_private_window else R.string.screen_browser_window, windowNumber(id))
+    }
     Box {
         OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
             Text(
                 when (item) {
                     is DeskItem.Terminal -> stringResource(R.string.screen_terminal, item.number)
-                    is DeskItem.BrowserWindow -> stringResource(R.string.screen_browser_window, windowNumber(item.id))
+                    is DeskItem.BrowserWindow -> windowLabel(item.id)
                     DeskItem.PhoneScreen -> stringResource(R.string.screen_phone)
                     null -> stringResource(R.string.screen_nothing)
                 },
@@ -609,7 +625,7 @@ private fun ScreenItemPicker(
             }
             windows.windows.forEach { window ->
                 DropdownMenuItem(
-                    text = { Text(stringResource(R.string.screen_browser_window, windowNumber(window.id))) },
+                    text = { Text(windowLabel(window.id)) },
                     onClick = {
                         expanded = false
                         onPick(DeskItem.BrowserWindow(window.id))
@@ -751,10 +767,15 @@ private fun BrowserTabs(windows: BrowserWindows, onSelect: (window: Int, tab: In
         windows.windows.forEachIndexed { windowIndex, window ->
             key(window) {
                 val tabs by window.tabs.collectAsStateWithLifecycle()
-                if (windows.windows.size > 1) {
+                if (windows.windows.size > 1 || window.isPrivate) {
                     Text(
                         stringResource(
-                            if (windowIndex == windows.active) R.string.browser_window_shown else R.string.browser_window,
+                            when {
+                                window.isPrivate && windowIndex == windows.active -> R.string.browser_private_window_shown
+                                window.isPrivate -> R.string.browser_private_window
+                                windowIndex == windows.active -> R.string.browser_window_shown
+                                else -> R.string.browser_window
+                            },
                             windowIndex + 1,
                         ),
                         style = MaterialTheme.typography.labelMedium,

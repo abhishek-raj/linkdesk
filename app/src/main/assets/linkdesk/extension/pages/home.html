@@ -17,6 +17,10 @@
   .tile .icon, .tile .letter { width: 32px; height: 32px; font-size: 16px; }
   .tile span.name { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
   .links { display: flex; gap: 18px; margin-top: 32px; }
+  .private { padding: 4px 18px 6px; margin-bottom: 8px; border-radius: 12px; background: #2e1a47;
+             border: 1px solid #6b3fa0; }
+  .private h2 { margin-top: 12px; color: #c69cff; }
+  .private p { color: #e8eaed; margin: 0 0 10px; }
   .keys { display: grid; grid-template-columns: max-content 1fr; gap: 6px 24px; margin: 0; }
   dt { font-family: monospace; color: #8ab4f8; }
   dd { margin: 0; color: #bdc1c6; }
@@ -28,6 +32,12 @@
     <input type="search" name="q" placeholder="Search the web" aria-label="Search the web">
     <button type="submit" class="primary">Search</button>
   </form>
+
+  <section id="private" class="private" hidden>
+    <h2>Private window</h2>
+    <p>LinkDesk won't save history, cookies or form data from this window. They are gone once
+      the last private window closes, on every monitor. Bookmarks you make and files you download are kept.</p>
+  </section>
 
   <section id="top" hidden>
     <h2>Top sites</h2>
@@ -53,6 +63,7 @@
     <dt>Alt+← / →, F5</dt><dd>Back, forward, reload</dd>
     <dt>F11, Esc</dt><dd>Hide or show the toolbar; leave fullscreen, close the find bar or a dialog</dd>
     <dt>Ctrl+N, Ctrl+Alt+← / →</dt><dd>Open a new window, switch between windows</dd>
+    <dt>Ctrl+Shift+P</dt><dd>Open a new private window, which saves no history, cookies or form data</dd>
     <dt>Alt+Home</dt><dd>Come back to this page</dd>
     <dt>Middle-click, Ctrl+click</dt><dd>Open a link in a new tab</dd>
     <dt>Ctrl+Alt+Esc</dt><dd>Give the keyboard and mouse back to the phone, and take them again</dd>

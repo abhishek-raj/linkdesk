@@ -136,7 +136,8 @@ class BrowserWindow(
         ): GeckoResult<Int>? {
             if (perm.permission != GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS) return null
             val allow = GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
-            if (perm.value == allow) return GeckoResult.fromValue(allow)
+            // Private windows remember no answer: asked each time.
+            if (perm.value == allow && !session.settings.usePrivateMode) return GeckoResult.fromValue(allow)
             val site = session to runCatching { Uri.parse(perm.uri).let { "${it.scheme}://${it.host}" } }.getOrDefault(perm.uri)
             val result = GeckoResult<Int>()
             pending[site]?.let { waiting ->
@@ -233,7 +234,7 @@ class BrowserWindow(
             addView(extensionBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT))
         }
         downloadBar = TextView(context).apply {
-            setBackgroundColor(BrowserStyle.BAR_COLOR)
+            setBackgroundColor(barColor)
             setTextColor(BrowserStyle.SECONDARY_TEXT_COLOR)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, BrowserStyle.SMALL_TEXT_PX)
             setPadding(BrowserStyle.BAR_PADDING_PX * 2, BrowserStyle.BAR_PADDING_PX, BrowserStyle.BAR_PADDING_PX * 2, BrowserStyle.BAR_PADDING_PX)
@@ -245,17 +246,20 @@ class BrowserWindow(
             onSelect = owner::selectTab,
             onClose = { index -> owner.tabs.value.tabs.getOrNull(index)?.let(owner::closeTab) },
             onNewTab = { owner.newTab() },
+            onNewMenu = ::showNewMenu,
+            onNewPrivateWindow = { owner.newWindow(private = true) },
+            private = owner.isPrivate,
         )
         progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progressTintList = ColorStateList.valueOf(BrowserStyle.ACCENT_COLOR)
-            progressBackgroundTintList = ColorStateList.valueOf(BrowserStyle.BAR_COLOR)
+            progressBackgroundTintList = ColorStateList.valueOf(barColor)
             // Invisible rather than gone, so the page does not move when loading starts or ends.
             visibility = View.INVISIBLE
         }
         toolbar = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(BrowserStyle.BAR_COLOR)
+            setBackgroundColor(barColor)
             addView(tabStrip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, TabStrip.HEIGHT_PX))
             addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, BrowserStyle.BAR_HEIGHT_PX))
             addView(progress, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, PROGRESS_HEIGHT_PX))
@@ -357,7 +361,8 @@ class BrowserWindow(
                     }
                     .collect { (labels, selected, label) -> tabStrip.update(labels, selected, label) }
             }
-            launch { owner.downloads.downloads.collect(::showDownloads) }
+            // A private window's downloads show only in private windows.
+            launch { owner.downloads.downloads.collect { showDownloads(BrowserDownloads.visibleTo(it, owner.isPrivate)) } }
             launch {
                 owner.showLinkAddresses.collect {
                     showLinkAddresses = it
@@ -469,7 +474,8 @@ class BrowserWindow(
     private data class ExtensionButton(val id: String, val name: String, val action: WebExtension.Action, val page: Boolean, val icon: Bitmap?)
 
     private fun extensionButtonsFor(state: Extensions.State, tabActions: Map<String, TabActions>): List<ExtensionButton> =
-        state.installed.filter { it.enabled }.flatMap { extension ->
+        // In a private window, only extensions allowed there.
+        state.installed.filter { it.enabled && (!owner.isPrivate || it.allowedInPrivate) }.flatMap { extension ->
             val forTab = tabActions[extension.id]
             val browser = merged(forTab?.browser, extension.browserAction)
             // Address-bar buttons show only where the extension shows them.
@@ -647,9 +653,16 @@ class BrowserWindow(
         } else {
             "not created"
         }
-        return "window: toolbar $toolbarState, duplicate keys $duplicateKeys (F11 hidden=$toolbarHidden, page fullscreen=" +
-            "${tab?.page?.value?.fullScreen}) | function keys $functionKeysSeen | shortcuts $shortcutsHandled" +
-            " | page=${tab?.page?.value}"
+        // A private window's address, title and errors stay out of reports: only plain flags.
+        val page = tab?.page?.value
+        val pageText = if (owner.isPrivate) {
+            page?.let { "<private> loading=${it.loading} crashed=${it.crashed} fullScreen=${it.fullScreen}" } ?: "<private> none"
+        } else {
+            page.toString()
+        }
+        return "window: ${if (owner.isPrivate) "private, " else ""}toolbar $toolbarState, duplicate keys $duplicateKeys (F11 hidden=$toolbarHidden, page fullscreen=" +
+            "${page?.fullScreen}) | function keys $functionKeysSeen | shortcuts $shortcutsHandled" +
+            " | page=$pageText"
     }
 
     /** Gives keyboard focus back to the page, e.g. after a dialog closes. */
@@ -798,6 +811,23 @@ class BrowserWindow(
     )
 
     /** The library button: bookmark this page, the bookmarks, the history. */
+    // The toolbar's colour: purple in a private window.
+    private val barColor: Int get() = if (owner.isPrivate) BrowserStyle.PRIVATE_BAR_COLOR else BrowserStyle.BAR_COLOR
+
+    /** A right-click on the tab strip's +: a new tab, window or private window. */
+    private fun showNewMenu(anchor: View) {
+        if (!::contextMenu.isInitialized) return
+        closeExtensionPopup()
+        val items = listOf(
+            ContextMenu.Item(context.getString(R.string.menu_new_tab)) { owner.newTab() },
+            ContextMenu.Item(context.getString(R.string.menu_new_window)) { owner.newWindow() },
+            ContextMenu.Item(context.getString(R.string.menu_new_private_window)) { owner.newWindow(private = true) },
+        )
+        val at = IntArray(2)
+        anchor.getLocationInWindow(at)
+        contextMenu.show(items, at[0].toFloat(), (at[1] + anchor.height).toFloat())
+    }
+
     private fun showLibraryMenu(anchor: View) {
         if (!::contextMenu.isInitialized) return
         closeExtensionPopup()
@@ -808,6 +838,9 @@ class BrowserWindow(
             null,
             ContextMenu.Item(context.getString(R.string.library_bookmarks), enabled = ready) { owner.openOwnPage(BrowserHome.BOOKMARKS) },
             ContextMenu.Item(context.getString(R.string.library_history), enabled = ready) { owner.openOwnPage(BrowserHome.HISTORY) },
+            null,
+            ContextMenu.Item(context.getString(R.string.menu_new_window)) { owner.newWindow() },
+            ContextMenu.Item(context.getString(R.string.menu_new_private_window)) { owner.newWindow(private = true) },
         )
         val at = IntArray(2)
         anchor.getLocationInWindow(at)
@@ -876,6 +909,7 @@ class BrowserWindow(
             ctrl && alt && key == KeyEvent.KEYCODE_DPAD_LEFT -> once { owner.switchWindow(-1) }
             ctrl && alt && key == KeyEvent.KEYCODE_DPAD_RIGHT -> once { owner.switchWindow(1) }
             ctrl && !shift && key == KeyEvent.KEYCODE_N -> once { owner.newWindow() }
+            ctrl && shift && key == KeyEvent.KEYCODE_P -> once { owner.newWindow(private = true) }
             ctrl && shift && key == KeyEvent.KEYCODE_W -> once { owner.closeWindow() }
             // Tabs.
             ctrl && !shift && key == KeyEvent.KEYCODE_T -> once { owner.newTab() }
@@ -942,7 +976,11 @@ class BrowserWindow(
         val link = element?.linkUri?.takeIf(::isWebAddress)
         if (link != null) {
             items += ContextMenu.Item(context.getString(R.string.menu_open_link_new_tab)) { owner.openInNewTab(forTab, link, foreground = false) }
-            items += ContextMenu.Item(context.getString(R.string.menu_open_link_new_window)) { owner.newWindow(link) }
+            // From a private window, links stay private.
+            items += ContextMenu.Item(context.getString(R.string.menu_open_link_new_window)) { owner.newWindow(link, private = owner.isPrivate) }
+            if (!owner.isPrivate) {
+                items += ContextMenu.Item(context.getString(R.string.menu_open_link_private_window)) { owner.newWindow(link, private = true) }
+            }
             items += ContextMenu.Item(context.getString(R.string.menu_copy_link)) { owner.clipboard.copy(link) }
             items += ContextMenu.Item(context.getString(R.string.menu_save_link)) { owner.saveUrl(link, page.url) }
             items += null

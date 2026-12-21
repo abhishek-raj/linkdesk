@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.rajab.linkdesk.AppContainer
+import dev.rajab.linkdesk.browser.BrowserDownloads
 import dev.rajab.linkdesk.browser.BrowserSession
 import dev.rajab.linkdesk.browser.BrowserWindows
 import dev.rajab.linkdesk.browser.Download
@@ -194,6 +195,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     /** This session's browser downloads, newest first. */
     val browserDownloads: StateFlow<List<Download>> = container.browser.downloads.downloads
+        .map { BrowserDownloads.visibleTo(it, private = false) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     fun closeBrowser() {
         // The terminal first, so the focused screen never shows nothing meanwhile.

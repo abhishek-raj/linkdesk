@@ -30,6 +30,8 @@ data class Download(
     val state: State = State.RUNNING,
     /** Where the finished file is, for opening it. */
     val uri: Uri? = null,
+    /** From a private window: listed only in private windows, and forgotten with the last of them (the file stays). */
+    val private: Boolean = false,
 ) {
     enum class State { RUNNING, DONE, FAILED }
 
@@ -46,15 +48,15 @@ data class Download(
 class BrowserDownloads(private val context: Context) {
     private val _downloads = MutableStateFlow<List<Download>>(emptyList())
 
-    /** This session's downloads, newest first. */
+    /** This session's downloads, newest first; private windows' ones too (see [Download.private] and [visibleTo]). */
     val downloads: StateFlow<List<Download>> = _downloads.asStateFlow()
 
     private val nextId = AtomicLong(1)
     private val writer = Executors.newCachedThreadPool { Thread(it, "browser-download") }
     private val main = Handler(Looper.getMainLooper())
 
-    /** A response Gecko could not show (an attachment or a file type pages cannot display). */
-    fun save(response: WebResponse) {
+    /** A response Gecko could not show (an attachment or a file type pages cannot display), from a [private] window if so. */
+    fun save(response: WebResponse, private: Boolean = false) {
         val body = response.body
         val contentType = response.headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value
         val name = DownloadNames.fileName(
@@ -64,7 +66,7 @@ class BrowserDownloads(private val context: Context) {
             extensionFor = MimeTypeMap.getSingleton()::getExtensionFromMimeType,
         )
         val total = response.headers.entries.firstOrNull { it.key.equals("Content-Length", true) }?.value?.toLongOrNull() ?: -1
-        val download = Download(nextId.getAndIncrement(), name, total = total)
+        val download = Download(nextId.getAndIncrement(), name, total = total, private = private)
         _downloads.update { listOf(download) + it.take(MAX_KEPT - 1) }
         // An error page is not the file; blob: and data: downloads have no HTTP status (0).
         val failedStatus = response.statusCode != 0 && response.statusCode !in 200..299
@@ -77,28 +79,53 @@ class BrowserDownloads(private val context: Context) {
         writer.execute { write(download, mime, body) }
     }
 
-    /** Downloads [url] as if from [referrer]'s page, e.g. "Save image" from the right-click menu. */
-    fun saveUrl(runtime: GeckoRuntime, url: String, referrer: String?) {
+    /**
+     * Downloads [url] as if from [referrer]'s page, e.g. "Save image" from the right-click menu;
+     * for a [private] window's page, with its private cookies and cache, kept in memory, not
+     * the normal ones.
+     */
+    fun saveUrl(runtime: GeckoRuntime, url: String, referrer: String?, private: Boolean) {
         val request = WebRequest.Builder(url).apply { if (!referrer.isNullOrBlank()) referrer(referrer) }.build()
-        GeckoWebExecutor(runtime).fetch(request).accept(
+        val flags = if (private) GeckoWebExecutor.FETCH_FLAGS_PRIVATE else GeckoWebExecutor.FETCH_FLAGS_NONE
+        val session = privateSession
+        GeckoWebExecutor(runtime).fetch(request, flags).accept(
             { response ->
                 if (response == null) return@accept
-                // An error page (404 and the like) is not the file that was asked for.
-                if (response.statusCode !in 200..299) {
-                    runCatching { response.body?.close() }
-                    main.post { failedEarly(url) }
-                    return@accept
+                main.post {
+                    // The private session it came from has ended meanwhile: dropped, as Firefox
+                    // cancels private downloads, so nothing of it reaches the next session.
+                    if (private && session != privateSession) {
+                        runCatching { response.body?.close() }
+                        return@post
+                    }
+                    // An error page (404 and the like) is not the file that was asked for.
+                    if (response.statusCode !in 200..299) {
+                        runCatching { response.body?.close() }
+                        failedEarly(url, private)
+                    } else {
+                        save(response, private)
+                    }
                 }
-                main.post { save(response) }
             },
-            { error -> Log.w(TAG, "Could not download $url", error) },
+            // A private window's addresses stay out of the log, which diagnostics include.
+            { error -> Log.w(TAG, if (private) "Could not download a link from a private window" else "Could not download $url", error) },
         )
     }
 
-    private fun failedEarly(url: String) {
+    private fun failedEarly(url: String, private: Boolean) {
         val name = DownloadNames.fileName(url, null, null) { null }
-        _downloads.update { listOf(Download(nextId.getAndIncrement(), name, state = Download.State.FAILED)) + it.take(MAX_KEPT - 1) }
+        _downloads.update { listOf(Download(nextId.getAndIncrement(), name, state = Download.State.FAILED, private = private)) + it.take(MAX_KEPT - 1) }
     }
+
+    /** The last private window closed: its downloads leave the list. The files stay in Downloads. */
+    /** The last private window closed: its downloads leave the list, and saves still on their way are dropped. */
+    fun forgetPrivate() {
+        privateSession++
+        _downloads.update { list -> list.filterNot { it.private } }
+    }
+
+    // Counts ended private sessions; main thread only.
+    private var privateSession = 0
 
     private fun write(download: Download, mime: String, body: java.io.InputStream) {
         val resolver = context.contentResolver
@@ -156,6 +183,10 @@ class BrowserDownloads(private val context: Context) {
 
     companion object {
         const val FOLDER = "LinkDesk"
+
+        /** Of [downloads], those a window shows: a normal window (or the phone) none of the private ones. */
+        fun visibleTo(downloads: List<Download>, private: Boolean): List<Download> =
+            if (private) downloads else downloads.filterNot { it.private }
         private const val TAG = "BrowserDownloads"
         private const val MAX_KEPT = 20
         private const val BUFFER_SIZE = 64 * 1024

@@ -285,9 +285,12 @@ class AppContainer(context: Context) {
         if (quit) return
         val monitors = displayLink.monitors.value
         if (monitors.map { it.identity.key }.toSet() != setupMonitors.toSet()) return
-        val windowIds = browser.windowsState.value.windows.map { it.id }
+        // Saved windows are counted without the private ones, which are never saved.
+        val (privateWindows, windows) = browser.windowsState.value.windows.partition { it.isPrivate }
+        val windowIds = windows.map { it.id }
+        val privateIds = privateWindows.map { it.id }.toSet()
         val items = monitors.mapNotNull { monitor ->
-            SavedDeskItems.encode(showing[monitor.id], windowIds)?.let { monitor.identity.key to it }
+            SavedDeskItems.encode(showing[monitor.id], windowIds, privateIds)?.let { monitor.identity.key to it }
         }.toMap()
         monitorSettings.update { settings ->
             settings.withSetup(setupMonitors) { it.copy(items = it.items + items) }

@@ -36,6 +36,17 @@ data class SavedBrowser(val windows: List<SavedWindow>, val activeWindow: Int = 
         .toString()
 
     companion object {
+        /**
+         * What to save of the browser's windows, in order: each window's tabs, or null for a
+         * private one, which is never saved. The window at [focused] stays the active one; if it is
+         * private, the next normal window after it (else the last). No normal windows: none saved.
+         */
+        fun of(windows: List<SavedWindow?>, focused: Int): SavedBrowser {
+            val kept = windows.filterNotNull()
+            val before = windows.take(focused.coerceAtLeast(0)).count { it != null }
+            return SavedBrowser(kept, before.coerceAtMost((kept.size - 1).coerceAtLeast(0)))
+        }
+
         private const val VERSION = 1
         private const val KEY_VERSION = "version"
         private const val KEY_ACTIVE_WINDOW = "activeWindow"

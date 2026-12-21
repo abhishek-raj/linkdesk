@@ -14,6 +14,11 @@ import android.widget.LinearLayout
 // Colours and sizes shared by the browser's own controls on the monitor, in monitor pixels.
 internal object BrowserStyle {
     val BAR_COLOR = Color.rgb(0x20, 0x21, 0x24)
+
+    // A private window's toolbar and tab strip: dark purple, as in desktop Firefox.
+    val PRIVATE_BAR_COLOR = Color.rgb(0x2E, 0x1A, 0x47)
+    val PRIVATE_STRIP_COLOR = Color.rgb(0x1C, 0x0D, 0x2E)
+    val PRIVATE_ACCENT_COLOR = Color.rgb(0xC6, 0x9C, 0xFF)
     val DISABLED_ICON_COLOR = Color.rgb(0x6E, 0x6E, 0x73)
     val SECONDARY_TEXT_COLOR = Color.rgb(0xBD, 0xC1, 0xC6)
     val ACCENT_COLOR = Color.rgb(0x8A, 0xB4, 0xF8)

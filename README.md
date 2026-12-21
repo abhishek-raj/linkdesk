@@ -135,6 +135,13 @@ explains Android's "restricted settings" step for apps not installed from Google
    Ctrl+Shift+W closes one. The phone's Browser card lists every window's tabs; tap one to
    show it. Windows and tabs come back when the browser starts again, also a tab opened just
    before (it keeps the address it was asked to load until the page reports one).
+   **Private windows**: Ctrl+Shift+P, the mask button beside the tab strip's +, a right-click on
+   the + (New tab, New window, New private window), the library button's menu, or "Open link
+   in new private window" in a link's right-click menu opens a private window, on the same
+   monitor as Ctrl+N does, as in desktop Firefox: a purple tab strip and toolbar with a mask at
+   the left. Each monitor's window can be private or normal. Its tabs (Ctrl+T) and the links
+   opened from it stay private; nothing from it is saved (see [Privacy](#privacy)). The phone
+   lists it as a private window and does not preview it while it is on a monitor.
    A tab whose page process crashed or was ended by Android (e.g. short of memory) shows ⚠
    in the tab strip and reopens where it was when shown, reloaded (F5, Ctrl+R) or given an
    address; the tab shown on a monitor reopens by itself, at most once every 30 seconds so a
@@ -367,6 +374,36 @@ Design notes:
   by Android reopens from its last saved state: the window takes the dead session out of its
   page view first (a session reopened while still shown stays blank) and shows it again after.
 - **Security:** see [Security](#security).
+
+## Privacy
+
+A private window's tabs are GeckoView private sessions (`usePrivateMode`): Gecko keeps their
+cookies, cache, site storage and site permissions in memory, shared by all private windows, and
+drops them when the last private tab closes (closing a private window closes all its tabs;
+closing the last window of all replaces it with a normal one). LinkDesk writes nothing from
+them either (`PrivateBrowsing` decides what is kept):
+
+- private windows are not saved, so they are not restored, and their crashed tabs reopen from
+  memory only; a monitor that showed one shows nothing after a restart;
+- no visits or page titles go into the history; links still show as visited from the normal
+  history, and the address bar still suggests existing bookmarks and history;
+- zoom levels and closed tabs (Ctrl+Shift+T) are kept in memory and go with the window;
+- DRM is asked for each time; other site permissions are refused as in normal windows;
+- extensions are off in private windows unless allowed there (the phone's Extensions card,
+  "Allow in private windows"); uBlock Origin is allowed, once, and can be turned off like any
+  other; an extension's tab (a welcome page, say) from a private window it may not run in
+  opens in a normal window, and Options and Get extensions always do;
+- the phone does not preview a private window on a monitor (with no monitor, the phone's
+  preview is where it shows, so it does);
+- its downloads are listed only in private windows, not in normal windows or the phone's
+  Downloads card, and leave the list when the last private window closes (the files stay);
+- Copy diagnostics and the app's log leave out its addresses, titles and errors: a private
+  window's page appears as `<private>` with only loading, crashed and fullscreen flags.
+
+What the user saves on purpose is kept: bookmarks (Ctrl+D, the star) and downloaded files,
+which leave no entry in any history; "Save link / image" fetches them with the private
+window's cookies and cache (`GeckoWebExecutor.FETCH_FLAGS_PRIVATE`). The new-tab page shows a
+short note and no top sites. The phone's screen mirrored on a monitor is not affected.
 
 ## Security
 

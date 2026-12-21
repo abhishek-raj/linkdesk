@@ -42,8 +42,11 @@ class Extensions(context: Context, private val host: Host) {
         /** Opens [url] in a new tab; false if there is no window for it. */
         fun openTab(url: String): Boolean
 
-        /** A new, unopened tab's session for an extension to load, selected if [select]; null if there is nowhere to put it. */
-        fun newTab(select: Boolean): GeckoSession?
+        /**
+         * A new, unopened tab's session for [extension] to load, selected if [select], in a window
+         * where it may run (never a private one it is not allowed in); null if there is nowhere.
+         */
+        fun newTab(extension: WebExtension, select: Boolean): GeckoSession?
 
         /** Shows [popup] over the page; false if it cannot. */
         fun showPopup(popup: GeckoSession): Boolean
@@ -82,6 +85,8 @@ class Extensions(context: Context, private val host: Host) {
         /** Its toolbar and address-bar buttons as the extension set them for every tab. */
         val browserAction: WebExtension.Action?,
         val pageAction: WebExtension.Action?,
+        /** Runs in private windows too; extensions are off there unless allowed. */
+        val allowedInPrivate: Boolean = false,
     )
 
     enum class BundledStatus { NOT_STARTED, INSTALLING, DONE, FAILED }
@@ -129,9 +134,11 @@ class Extensions(context: Context, private val host: Host) {
             dataCollectionPermissions: Array<String>,
         ): GeckoResult<WebExtension.PermissionPromptResponse> {
             // Only LinkDesk's own install of uBlock Origin goes without asking; a page offering
-            // it asks like any other. LinkDesk has no private tabs, so there is nothing to allow there.
+            // it asks like any other. Others start off in private windows (the phone's Extensions
+            // card allows them there).
             if (installingBundled && extension.id == BUNDLED_ID) {
-                return GeckoResult.fromValue(WebExtension.PermissionPromptResponse(true, false, false))
+                // Ads and trackers are blocked in private windows too.
+                return GeckoResult.fromValue(WebExtension.PermissionPromptResponse(true, true, false))
             }
             return ask(PermissionRequest.Kind.INSTALL, extension, permissions, origins, dataCollectionPermissions)
                 .map { allowed -> WebExtension.PermissionPromptResponse(allowed == true, false, false) }
@@ -198,7 +205,7 @@ class Extensions(context: Context, private val host: Host) {
 
     private val tabs = object : WebExtension.TabDelegate {
         override fun onNewTab(extension: WebExtension, createDetails: WebExtension.CreateTabDetails): GeckoResult<GeckoSession>? =
-            host.newTab(select = createDetails.active != false)?.let { GeckoResult.fromValue(it) }
+            host.newTab(extension, select = createDetails.active != false)?.let { GeckoResult.fromValue(it) }
 
         override fun onOpenOptionsPage(extension: WebExtension) {
             openOptions(extension.id)
@@ -239,7 +246,28 @@ class Extensions(context: Context, private val host: Host) {
             host.onInstallFailed(null, ERROR_INSECURE)
             return
         }
-        controller.install(url).accept({ queueRefresh() }, { error -> Log.w(TAG, "Could not install $url", error) })
+        // Not its address: the link may come from a private window, and diagnostics include the log.
+        controller.install(url).accept({ queueRefresh() }, { error -> Log.w(TAG, "Could not install an extension from a link", error) })
+    }
+
+    /** Lets [id] run in private windows, or not. Other than uBlock Origin, extensions are off there at first. */
+    fun setAllowedInPrivate(id: String, allowed: Boolean) {
+        val extension = extensions[id] ?: return
+        val controller = runtime?.webExtensionController ?: return
+        // The user's choice, also for uBlock Origin: not changed again on the next start.
+        if (id == BUNDLED_ID) preferences.edit { putBoolean(KEY_BUNDLED_PRIVATE_SET, true) }
+        controller.setAllowedInPrivateBrowsing(extension, allowed).accept({ queueRefresh() }, { error -> Log.w(TAG, "Could not change $id in private windows", error) })
+    }
+
+    // uBlock Origin runs in private windows, also one installed before they existed; once, so
+    // the user can turn that off.
+    private fun allowBundledInPrivateOnce() {
+        if (preferences.getBoolean(KEY_BUNDLED_PRIVATE_SET, false)) return
+        val bundled = extensions[BUNDLED_ID] ?: return
+        val controller = runtime?.webExtensionController ?: return
+        preferences.edit { putBoolean(KEY_BUNDLED_PRIVATE_SET, true) }
+        if (bundled.metaData.allowedInPrivateBrowsing) return
+        controller.setAllowedInPrivateBrowsing(bundled, true).accept({ queueRefresh() }, { error -> Log.w(TAG, "Could not allow uBlock Origin in private windows", error) })
     }
 
     fun setEnabled(id: String, enabled: Boolean) {
@@ -426,6 +454,7 @@ class Extensions(context: Context, private val host: Host) {
                     loadIcon(extension)
                 }
                 publish()
+                allowBundledInPrivateOnce()
                 then(current)
             },
             { error -> Log.w(TAG, "Could not list extensions", error) },
@@ -458,6 +487,7 @@ class Extensions(context: Context, private val host: Host) {
                 optionsUrl = meta.optionsPageUrl,
                 browserAction = browserActions[extension.id],
                 pageAction = pageActions[extension.id],
+                allowedInPrivate = meta.allowedInPrivateBrowsing,
             )
         }.sortedBy { it.name.lowercase() }
         _state.update { it.copy(installed = installed) }
@@ -500,6 +530,7 @@ class Extensions(context: Context, private val host: Host) {
         private const val ICON_SIZE_PX = 48
         private const val KEY_LAST_UPDATE_CHECK = "last_update_check"
         private const val KEY_BUNDLED_REMOVED = "bundled_removed"
+        private const val KEY_BUNDLED_PRIVATE_SET = "bundled_private_set"
         private const val UPDATE_TIMEOUT_MS = 2 * 60 * 1000L
     }
 }
