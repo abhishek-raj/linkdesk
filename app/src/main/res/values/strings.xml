@@ -347,4 +347,9 @@
     <string name="preview_private">A private window is on this monitor, so the phone does not preview it.</string>
     <string name="browser_private_window">Private window %1$d</string>
     <string name="browser_private_window_shown">Private window %1$d, on the focused screen</string>
+    <string name="certificate_exceptions_clear">Clear certificate exceptions</string>
+    <string name="certificate_exceptions_cleared">Certificate exceptions cleared.</string>
+    <string name="certificate_exceptions_hint">Forgets every site you accepted despite a certificate warning ("Accept the Risk and Continue"): they warn again. Nothing else is cleared.</string>
+    <string name="certificate_exceptions_running">Clearing certificate exceptions…</string>
+    <string name="certificate_exceptions_failed">The certificate exceptions could not be cleared (the browser engine did not answer). Try again.</string>
 </resources>

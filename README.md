@@ -407,6 +407,8 @@ them either (`PrivateBrowsing` decides what is kept):
   "Allow in private windows"); uBlock Origin is allowed, once, and can be turned off like any
   other; an extension's tab (a welcome page, say) from a private window it may not run in
   opens in a normal window, and Options and Get extensions always do;
+- certificate exceptions ("Accept the Risk and Continue") are temporary and go with the last
+  private tab;
 - the phone does not preview a private window on a monitor (with no monitor, the phone's
   preview is where it shows, so it does);
 - its downloads are listed only in private windows, not in normal windows or the phone's
@@ -446,7 +448,25 @@ file in app-private storage that GeckoView reads at startup; nothing else is rea
 
 **Settings.** Each site runs in its own content process (site isolation, `fissionEnabled`).
 Plain HTTP pages are upgraded to HTTPS (`allowInsecureConnections`), with an error page that
-offers to continue without. Tracking protection blocks ads, analytics, social trackers,
+offers to continue without.
+
+**Certificate errors** show Firefox's warning (`app/src/main/assets/linkdesk/error.html`): "Go
+back" first, and "Advanced…" with the reason (unknown issuer, self-signed, expired or not yet
+valid, wrong host name, revoked), the NSS error code and the certificate (issued to and by,
+validity, names, SHA-256 fingerprint). The details come from Gecko
+(`document.getFailedCertSecurityInfo()`, which Gecko gives error pages; GeckoView's
+`onLoadError` carries no certificate), never from the page's address, and are shown only as
+text. "Accept the Risk and Continue" is offered only for errors Gecko lets the user override
+(`ERROR_SECURITY_BAD_CERT`); it calls Gecko's `document.addCertException()`, which remembers that
+certificate for that host and port, permanently in normal windows and in memory in private ones.
+Sites that require a secure connection (HSTS or key pinning, `ERROR_BAD_HSTS_CERT`, which Gecko
+classes with network errors), other TLS failures (protocol, cipher, revoked certificates),
+HTTPS-only refusals and Safe Browsing blocks offer no way past. The phone's Browser card has
+**Clear certificate exceptions**, which forgets them all (starting the browser engine if it is
+not running): GeckoView's `StorageController` has no flag for them short of clearing
+everything, so the built-in extension's background script does it through a privileged
+experiment API (`extension/certs/api.js`, allowed only to built-in extensions), which calls
+Gecko's certificate override service as Firefox's own data clearing does. Tracking protection blocks ads, analytics, social trackers,
 cryptominers and fingerprinters, third-party cookies are isolated per site (Total Cookie
 Protection), and Safe Browsing's malware and phishing lists are on.
 
@@ -479,7 +499,9 @@ folder, and cleared when the browser starts again.
 in new tabs on middle-click and Ctrl+click, the right-click menu outside links and images,
 page zoom (`zoom.js`), copy and paste (`clipboard.js`, which talks to the app as the
 native app `linkdesk_clipboard`; Gecko accepts only letters, digits, `_` and `.` in that
-name) and the hovered link's address (`hover.js`). Bump `version` in its `manifest.json`
+name) and the hovered link's address (`hover.js`); its background script (`background.js`)
+clears certificate exceptions for the phone's Browser card, its only privileged part (see
+Certificate errors). Bump `version` in its `manifest.json`
 whenever it changes, or Gecko keeps the old one.
 The link shown is the one a click would follow: found from the innermost element under the
 pointer, inside closed shadow roots too, and up through slots and shadow hosts as the click

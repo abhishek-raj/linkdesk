@@ -1,0 +1,15 @@
+[
+  {
+    "namespace": "linkdeskCerts",
+    "description": "Gecko's certificate exceptions, which the built-in extension may clear for the app.",
+    "functions": [
+      {
+        "name": "clearExceptions",
+        "type": "function",
+        "description": "Forgets every certificate exception, permanent and temporary.",
+        "async": true,
+        "parameters": []
+      }
+    ]
+  }
+]

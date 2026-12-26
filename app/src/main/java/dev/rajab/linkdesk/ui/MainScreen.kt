@@ -120,6 +120,7 @@ fun MainScreen(
     val browserWindows by viewModel.browserWindows.collectAsStateWithLifecycle()
     val browserDownloads by viewModel.browserDownloads.collectAsStateWithLifecycle()
     val phoneMirror by viewModel.phoneMirror.collectAsStateWithLifecycle()
+    val certificateExceptionsClearing by viewModel.certificateExceptionsClearing.collectAsStateWithLifecycle()
     val phoneGesturesAvailable by viewModel.phoneGesturesAvailable.collectAsStateWithLifecycle()
 
     Scaffold { padding ->
@@ -227,6 +228,7 @@ fun MainScreen(
                     checked = settings.showLinkAddresses,
                     onChange = viewModel::setShowLinkAddresses,
                 )
+                CertificateExceptionsRow(certificateExceptionsClearing, onClear = viewModel::clearCertificateExceptions)
             }
             SectionCard(stringResource(R.string.settings_extensions)) {
                 ExtensionsSection(viewModel.extensions, onBrowserNeeded = { viewModel.selectSource(ContentSource.BROWSER) })
@@ -568,6 +570,28 @@ private fun PhoneMirrorCard(
                 }
             }
         }
+    }
+}
+
+/** "Clear certificate exceptions": forgets every site accepted despite a certificate warning. */
+@Composable
+private fun CertificateExceptionsRow(clearing: MainViewModel.Clearing, onClear: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        OutlinedButton(onClick = onClear, enabled = clearing != MainViewModel.Clearing.RUNNING) {
+            Text(stringResource(R.string.certificate_exceptions_clear))
+        }
+        Text(
+            stringResource(
+                when (clearing) {
+                    MainViewModel.Clearing.IDLE -> R.string.certificate_exceptions_hint
+                    MainViewModel.Clearing.RUNNING -> R.string.certificate_exceptions_running
+                    MainViewModel.Clearing.DONE -> R.string.certificate_exceptions_cleared
+                    MainViewModel.Clearing.FAILED -> R.string.certificate_exceptions_failed
+                },
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (clearing == MainViewModel.Clearing.FAILED) MaterialTheme.colorScheme.error else Color.Unspecified,
+        )
     }
 }
 

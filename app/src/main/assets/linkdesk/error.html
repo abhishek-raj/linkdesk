@@ -2,6 +2,8 @@
 <!--
   LinkDesk's error page, shown by GeckoView when a page fails to load (see ErrorPages.kt).
   The failed address comes from this page's own query string and is only ever inserted as text.
+  A certificate error's details come from Gecko (document.getFailedCertSecurityInfo()) and are
+  also only ever inserted as text.
 -->
 <html>
 <head>
@@ -19,7 +21,15 @@
   button { font: inherit; padding: 8px 18px; border-radius: 6px; border: 1px solid #5f6368;
            background: transparent; color: inherit; cursor: pointer; }
   button.primary { background: #8ab4f8; border-color: #8ab4f8; color: #202124; }
-  [hidden] { display: none; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  #advanced { margin-top: 24px; padding: 16px 20px; border: 1px solid #5f6368; border-radius: 8px; }
+  #advanced p { overflow-wrap: anywhere; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; }
+  dt { opacity: 0.7; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  .mono { font-family: monospace; }
+  #accept-error { color: #f28b82; opacity: 1; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
@@ -31,7 +41,18 @@
     <button id="continue" class="primary" hidden>Continue to HTTP site</button>
     <button id="retry" class="primary" hidden>Try again</button>
     <button id="back">Go back</button>
+    <button id="show-advanced" hidden>Advanced…</button>
   </div>
+  <section id="advanced" hidden>
+    <p id="reason"></p>
+    <p id="clock" hidden>If the phone's date and time are wrong, correct them in Android's settings, then try again.</p>
+    <dl id="details"></dl>
+    <p id="code" class="mono"></p>
+    <div class="buttons">
+      <button id="accept" hidden>Accept the Risk and Continue</button>
+    </div>
+    <p id="accept-error" hidden></p>
+  </section>
 </main>
 <script>
   const texts = {
@@ -43,6 +64,9 @@
     connection: ["Unable to connect", "The site may be down or unreachable from this network."],
     security: ["Secure connection failed",
       "The site's identity or connection could not be verified, so LinkDesk didn't load it."],
+    // The certificate errors' texts name the site; see showCertificateError.
+    cert: ["Warning: Potential Security Risk Ahead", ""],
+    cert_strict: ["Did Not Connect: Potential Security Issue", ""],
     blocked: ["Dangerous site blocked",
       "This site is reported as deceptive or harmful and was not loaded."],
     unknown: ["Can't load this page", "Something went wrong while loading this page."],
@@ -56,16 +80,285 @@
   document.getElementById("message").textContent = texts[kind][1];
   document.getElementById("address").textContent = url;
 
-  // No way past certificate errors or blocked sites; that is deliberate.
+  // Certificate errors Gecko allows to be overridden offer "Accept the Risk and Continue", as in
+  // Firefox; sites that require a secure connection (HSTS, pinning), other security errors and
+  // blocked sites offer no way past. That is deliberate.
+  const certKinds = ["cert", "cert_strict", "security"];
   const retryable = ["not_found", "offline", "connection", "unknown"].includes(kind);
   const proceed = document.getElementById("continue");
   const retry = document.getElementById("retry");
+  const back = document.getElementById("back");
   proceed.hidden = kind !== "https_only";
   retry.hidden = !retryable;
   // Provided by GeckoView to error pages: reloads the site over HTTP this once.
   proceed.addEventListener("click", () => document.reloadWithHttpsOnlyException());
   retry.addEventListener("click", () => { if (url) location.href = url; else location.reload(); });
-  document.getElementById("back").addEventListener("click", () => history.back());
+  back.addEventListener("click", () => {
+    if (history.length > 1) history.back(); else location.href = "about:blank";
+  });
+  if (certKinds.includes(kind)) showCertificateError();
+
+  function showCertificateError() {
+    let host = "";
+    try { host = new URL(url).host; } catch (e) {}
+    const site = host || "this site";
+    if (kind === "cert") {
+      setText("title", "Warning: Potential Security Risk Ahead");
+      setText("message", "LinkDesk detected a potential security threat and didn't continue to " + site +
+        ". If you visit this site, attackers could try to steal information like your passwords, " +
+        "emails or credit card details.");
+    } else if (kind === "cert_strict") {
+      setText("title", "Did Not Connect: Potential Security Issue");
+      setText("message", site + " requires a secure connection (HTTP Strict Transport Security or " +
+        "key pinning), so LinkDesk can only connect to it securely. You can't add an exception " +
+        "to visit this site.");
+    }
+    back.classList.add("primary");
+
+    // Gecko's details of the failed connection: the NSS error, whether it may be overridden,
+    // whether the site uses HSTS, the validity and the certificate chain (DER, base64).
+    let info = null;
+    try { info = document.getFailedCertSecurityInfo(); } catch (e) {}
+    if (kind === "security" && !info) return;
+
+    const code = info ? info.errorCodeString : "";
+    const reason = reasonFor(code, info && info.overridableErrorCategory, info);
+    const cert = info ? parseCertificate(info.certChainStrings) : null;
+    setText("reason", reasonText(reason, host, info, cert) || (info && info.errorMessage) || "");
+    document.getElementById("clock").hidden = !(reason === "expired" || reason === "not_yet_valid");
+    if (code) setText("code", "Error code: " + code);
+    addDetails(info, cert);
+
+    const showAdvanced = document.getElementById("show-advanced");
+    const advanced = document.getElementById("advanced");
+    showAdvanced.hidden = false;
+    showAdvanced.addEventListener("click", () => {
+      advanced.hidden = !advanced.hidden;
+      if (!advanced.hidden) advanced.scrollIntoView({ block: "nearest" });
+    });
+
+    // Gecko itself lets error pages add the exception; Firefox's certificate error page does the
+    // same. HSTS and pinned sites never get the button: Gecko would ignore the exception anyway.
+    const bypassable = kind === "cert" && !(info && (info.hasHSTS || !info.errorIsOverridable));
+    if (!bypassable) return;
+    const accept = document.getElementById("accept");
+    const acceptError = document.getElementById("accept-error");
+    accept.hidden = false;
+    accept.addEventListener("click", async () => {
+      accept.disabled = true;
+      acceptError.hidden = true;
+      try {
+        // Temporary in private windows: Gecko drops it with the last private tab.
+        await document.addCertException(params.get("private") === "1");
+        location.reload();
+      } catch (e) {
+        acceptError.textContent = "LinkDesk couldn't add an exception for this site. " +
+          "This site requires a secure connection and can't be bypassed.";
+        acceptError.hidden = false;
+        accept.disabled = false;
+      }
+    });
+  }
+
+  // The reason for the failure, from the NSS error's name and then from Gecko's own category of
+  // the overridable error.
+  function reasonFor(code, category, info) {
+    const byCode = {
+      SEC_ERROR_UNKNOWN_ISSUER: "untrusted",
+      SEC_ERROR_UNTRUSTED_ISSUER: "untrusted",
+      SEC_ERROR_UNTRUSTED_CERT: "untrusted",
+      SEC_ERROR_CA_CERT_INVALID: "untrusted",
+      MOZILLA_PKIX_ERROR_MITM_DETECTED: "untrusted",
+      MOZILLA_PKIX_ERROR_ADDITIONAL_POLICY_CONSTRAINT_FAILED: "untrusted",
+      MOZILLA_PKIX_ERROR_CA_CERT_USED_AS_END_ENTITY: "untrusted",
+      MOZILLA_PKIX_ERROR_V1_CERT_USED_AS_CA: "untrusted",
+      MOZILLA_PKIX_ERROR_SELF_SIGNED_CERT: "self_signed",
+      SEC_ERROR_EXPIRED_CERTIFICATE: "expired",
+      SEC_ERROR_EXPIRED_ISSUER_CERTIFICATE: "expired",
+      SEC_ERROR_INVALID_TIME: "expired",
+      MOZILLA_PKIX_ERROR_NOT_YET_VALID_CERTIFICATE: "not_yet_valid",
+      MOZILLA_PKIX_ERROR_NOT_YET_VALID_ISSUER_CERTIFICATE: "not_yet_valid",
+      SSL_ERROR_BAD_CERT_DOMAIN: "wrong_host",
+      SEC_ERROR_REVOKED_CERTIFICATE: "revoked",
+      SEC_ERROR_REVOKED_KEY: "revoked",
+      MOZILLA_PKIX_ERROR_OCSP_RESPONSE_FOR_CERT_MISSING: "revoked",
+    };
+    if (byCode[code]) return byCode[code];
+    if (category === "trust-error") return "untrusted";
+    if (category === "domain-mismatch") return "wrong_host";
+    if (category === "expired-or-not-yet-valid") {
+      return info && info.validNotBefore > Date.now() ? "not_yet_valid" : "expired";
+    }
+    return "";
+  }
+
+  function reasonText(reason, host, info, cert) {
+    const notAfter = info && info.validNotAfter ? formatDate(info.validNotAfter) : "";
+    const notBefore = info && info.validNotBefore ? formatDate(info.validNotBefore) : "";
+    switch (reason) {
+      case "untrusted":
+        return "The certificate isn't trusted: its issuer is unknown, or the server doesn't send " +
+          "the intermediate certificates. Someone could be pretending to be the site.";
+      case "self_signed":
+        return "The certificate isn't trusted because it is self-signed.";
+      case "expired":
+        return "The certificate expired" + (notAfter ? " on " + notAfter : "") + ".";
+      case "not_yet_valid":
+        return "The certificate isn't valid until " + (notBefore || "a later date") + ".";
+      case "wrong_host": {
+        const names = cert && cert.names.length ? cert.names : [];
+        const shown = names.slice(0, 8).join(", ") + (names.length > 8 ? " and " + (names.length - 8) + " more" : "");
+        return "The certificate isn't valid for " + (host || "this address") + "." +
+          (shown ? " It is only valid for: " + shown + "." : "");
+      }
+      case "revoked":
+        return "The certificate has been revoked by its issuer, so it must not be trusted.";
+      default:
+        return "";
+    }
+  }
+
+  function addDetails(info, cert) {
+    const rows = [];
+    if (cert && cert.subject) rows.push(["Issued to", cert.subject]);
+    const issuer = (cert && cert.issuer) || (info && info.issuerCommonName);
+    if (issuer) rows.push(["Issued by", issuer]);
+    if (info && info.validNotBefore) rows.push(["Valid from", formatDate(info.validNotBefore)]);
+    if (info && info.validNotAfter) rows.push(["Valid until", formatDate(info.validNotAfter)]);
+    if (cert && cert.names.length) rows.push(["Valid for", cert.names.join(", ")]);
+    const list = document.getElementById("details");
+    for (const [label, value] of rows) {
+      const dt = document.createElement("dt");
+      dt.textContent = label;
+      const dd = document.createElement("dd");
+      dd.textContent = value;
+      list.append(dt, dd);
+    }
+    if (cert && cert.der && crypto.subtle) {
+      crypto.subtle.digest("SHA-256", cert.der).then(hash => {
+        const dt = document.createElement("dt");
+        dt.textContent = "SHA-256 fingerprint";
+        const dd = document.createElement("dd");
+        dd.className = "mono";
+        dd.textContent = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0").toUpperCase()).join(":");
+        list.append(dt, dd);
+      }).catch(() => {});
+    }
+  }
+
+  function formatDate(ms) {
+    return new Date(ms).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" });
+  }
+
+  function setText(id, text) {
+    document.getElementById(id).textContent = text;
+  }
+
+  // The server certificate's subject, issuer and DNS and IP names, read from its DER encoding.
+  // Anything unexpected gives up and leaves the details out.
+  function parseCertificate(chain) {
+    try {
+      if (!chain || !chain.length) return null;
+      const bytes = Uint8Array.from(atob(chain[0]), c => c.charCodeAt(0));
+      const tbs = children(bytes, read(bytes, 0))[0];
+      const fields = children(bytes, tbs);
+      let i = fields[0].tag === 0xa0 ? 1 : 0;  // the optional version
+      const issuer = fields[i + 2], subject = fields[i + 4];
+      const names = [];
+      const extensions = fields.find(f => f.tag === 0xa3);
+      if (extensions) {
+        for (const extension of children(bytes, children(bytes, extensions)[0])) {
+          const parts = children(bytes, extension);
+          if (oid(bytes, parts[0]) !== "2.5.29.17") continue;
+          const value = parts[parts.length - 1];
+          for (const name of children(bytes, read(bytes, value.start))) {
+            const raw = bytes.subarray(name.start, name.end);
+            if (name.tag === 0x82) names.push(latin1(raw));
+            else if (name.tag === 0x87) names.push(ipAddress(raw));
+          }
+        }
+      }
+      return { subject: nameText(bytes, subject), issuer: nameText(bytes, issuer), names, der: bytes };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function read(bytes, pos) {
+    const tag = bytes[pos];
+    let length = bytes[pos + 1];
+    let start = pos + 2;
+    if (length & 0x80) {
+      const count = length & 0x7f;
+      if (count < 1 || count > 4) throw new Error("length");
+      length = 0;
+      for (let i = 0; i < count; i++) length = length * 256 + bytes[start++];
+    }
+    if (tag === undefined || start + length > bytes.length) throw new Error("truncated");
+    return { tag, start, end: start + length };
+  }
+
+  function children(bytes, node) {
+    const list = [];
+    for (let pos = node.start; pos < node.end;) {
+      const child = read(bytes, pos);
+      list.push(child);
+      pos = child.end;
+    }
+    return list;
+  }
+
+  function oid(bytes, node) {
+    const parts = [];
+    let value = 0;
+    for (let i = node.start; i < node.end; i++) {
+      value = value * 128 + (bytes[i] & 0x7f);
+      if (!(bytes[i] & 0x80)) { parts.push(value); value = 0; }
+    }
+    if (!parts.length) return "";
+    const first = parts.shift();
+    return [Math.min(2, Math.floor(first / 40)), first - 40 * Math.min(2, Math.floor(first / 40)), ...parts].join(".");
+  }
+
+  // A distinguished name as "common name · organisation", or its other parts if it has neither.
+  function nameText(bytes, name) {
+    const labels = { "2.5.4.3": "CN", "2.5.4.10": "O", "2.5.4.11": "OU", "2.5.4.6": "C", "2.5.4.7": "L", "2.5.4.8": "ST" };
+    const values = {};
+    const all = [];
+    for (const set of children(bytes, name)) {
+      for (const pair of children(bytes, set)) {
+        const [type, value] = children(bytes, pair);
+        const text = stringValue(bytes, value);
+        const label = labels[oid(bytes, type)];
+        if (label && !values[label]) values[label] = text;
+        if (label) all.push(label + "=" + text);
+      }
+    }
+    const main = [values.CN, values.O].filter(Boolean);
+    return main.length ? [...new Set(main)].join(" · ") : all.join(", ");
+  }
+
+  function stringValue(bytes, node) {
+    const raw = bytes.subarray(node.start, node.end);
+    if (node.tag === 0x0c) return new TextDecoder("utf-8").decode(raw);
+    if (node.tag === 0x1e) {
+      let text = "";
+      for (let i = 0; i + 1 < raw.length; i += 2) text += String.fromCharCode(raw[i] * 256 + raw[i + 1]);
+      return text;
+    }
+    return latin1(raw);
+  }
+
+  function latin1(raw) {
+    return Array.from(raw, b => String.fromCharCode(b)).join("");
+  }
+
+  function ipAddress(raw) {
+    if (raw.length === 4) return Array.from(raw).join(".");
+    const groups = [];
+    for (let i = 0; i + 1 < raw.length; i += 2) groups.push((raw[i] * 256 + raw[i + 1]).toString(16));
+    return groups.join(":");
+  }
 </script>
 </body>
 </html>

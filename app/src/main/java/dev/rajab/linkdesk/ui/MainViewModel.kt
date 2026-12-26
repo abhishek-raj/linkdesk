@@ -81,6 +81,21 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun stopPhoneMirror() = container.phoneMirror.stop()
 
+    enum class Clearing { IDLE, RUNNING, DONE, FAILED }
+
+    private val _certificateExceptionsClearing = MutableStateFlow(Clearing.IDLE)
+
+    /** How the last "Clear certificate exceptions" went. */
+    val certificateExceptionsClearing: StateFlow<Clearing> = _certificateExceptionsClearing.asStateFlow()
+
+    fun clearCertificateExceptions() {
+        if (_certificateExceptionsClearing.value == Clearing.RUNNING) return
+        _certificateExceptionsClearing.value = Clearing.RUNNING
+        container.browser.clearCertificateExceptions { ok ->
+            _certificateExceptionsClearing.value = if (ok) Clearing.DONE else Clearing.FAILED
+        }
+    }
+
     /** The browser's extensions, uBlock Origin among them. */
     val extensions: Extensions get() = container.browser.extensions
     val displayLinkState: StateFlow<DisplayLinkState> = container.displayLink.state

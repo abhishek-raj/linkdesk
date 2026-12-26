@@ -1,11 +1,32 @@
 {
   "manifest_version": 2,
   "name": "LinkDesk browser support",
-  "description": "LinkDesk's browser support: opens links in new tabs on middle-click and Ctrl+click, zooms pages, copies and pastes, and shows the address of the link under the pointer, as desktop browsers do.",
-  "version": "1.8",
+  "description": "LinkDesk's browser support: opens links in new tabs on middle-click and Ctrl+click, zooms pages, copies and pastes, and shows the address of the link under the pointer, as desktop browsers do, and clears certificate exceptions.",
+  "version": "1.9",
   "browser_specific_settings": {
     "gecko": {
       "id": "browser@linkdesk.rajab.dev"
+    }
+  },
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "experiment_apis": {
+    "linkdeskCerts": {
+      "schema": "certs/schema.json",
+      "parent": {
+        "scopes": [
+          "addon_parent"
+        ],
+        "script": "certs/api.js",
+        "paths": [
+          [
+            "linkdeskCerts"
+          ]
+        ]
+      }
     }
   },
   "content_scripts": [

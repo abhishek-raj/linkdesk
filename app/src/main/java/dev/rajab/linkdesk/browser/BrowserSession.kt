@@ -218,7 +218,7 @@ class BrowserSession(
             override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String> {
                 val kind = ErrorPages.kind(error.code, error.category)
                 _page.update { it.copy(lastError = "0x%x category %d -> %s".format(error.code, error.category, kind)) }
-                return GeckoResult.fromValue(ErrorPages.uriFor(uri.orEmpty(), kind))
+                return GeckoResult.fromValue(ErrorPages.uriFor(uri.orEmpty(), kind, isPrivate))
             }
 
             // Links and scripts that open a new window get a new tab; Gecko's popup blocker

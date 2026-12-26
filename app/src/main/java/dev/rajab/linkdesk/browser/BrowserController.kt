@@ -121,6 +121,17 @@ class BrowserController(private val context: Context) : TabbedWindow.Controller 
     }
 
     override val places = Places(context)
+
+    private val certExceptions = CertExceptions()
+
+    /**
+     * Forgets every "Accept the Risk and Continue" answer, starting the browser engine if it is
+     * not running (its built-in extension does it); [onDone] gets whether that worked.
+     */
+    fun clearCertificateExceptions(onDone: (Boolean) -> Unit) {
+        runtime()
+        certExceptions.clear(onDone)
+    }
     private val placesBridge = PlacesBridge(context, places)
 
     override fun onPlacesRequest(request: JSONObject, private: Boolean): GeckoResult<Any> = placesBridge.handle(request, private)
@@ -427,6 +438,15 @@ class BrowserController(private val context: Context) : TabbedWindow.Controller 
                                 BrowserHome.pagesBase?.let { sender.url.startsWith(it) } == true
                             val private = sender.session?.settings?.usePrivateMode == true
                             return if (own && request.optString("type") == "places") placesBridge.handle(request, private) else null
+                        }
+
+                        // The background script's port, for what needs Gecko's privileged side.
+                        override fun onConnect(port: WebExtension.Port) {
+                            if (port.sender.environmentType == WebExtension.MessageSender.ENV_TYPE_EXTENSION &&
+                                port.sender.session == null
+                            ) {
+                                certExceptions.attach(port)
+                            }
                         }
                     },
                     EXTENSION_APP,
