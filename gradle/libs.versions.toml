@@ -11,7 +11,7 @@ coreKtx = "1.19.1"
 junit = "4.13.2"
 # Real org.json for JVM unit tests; Android provides it on devices.
 orgJson = "20260814"
-geckoview = "162.0.20261204170453"
+geckoview = "162.0.20261218144139"
 lifecycle = "2.11.1"
 sshj = "0.50.0"
 termux = "v0.118.3"
