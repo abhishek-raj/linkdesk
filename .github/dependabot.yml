@@ -1,0 +1,39 @@
+# Opens a pull request for each update. build.yml then builds and tests it.
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: daily
+    # The browser engine and SSH libraries face the network, so they do not wait.
+    cooldown:
+      default-days: 7
+      exclude:
+        - org.mozilla.geckoview:*
+        - com.hierynomus:sshj
+        - org.bouncycastle:*
+        # Dependabot finds no release dates for these and would skip them for good:
+        # https://github.com/dependabot/dependabot-core/issues/16055
+        - androidx.*
+        - com.github.termux.termux-app:*
+    groups:
+      ssh:
+        patterns:
+          - com.hierynomus:sshj
+          - org.bouncycastle:*
+      other:
+        patterns: ['*']
+        exclude-patterns:
+          - org.mozilla.geckoview:*
+          - com.hierynomus:sshj
+          - org.bouncycastle:*
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']

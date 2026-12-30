@@ -616,10 +616,10 @@ firmware is never updated by LinkDesk.
 
 Planned:
 
-1. **Finding out:** Dependabot or Renovate for version updates (including Mozilla's Maven
-   repository), GitHub security alerts and [OSV-Scanner](https://google.github.io/osv-scanner/)
-   in CI, and watching [Mozilla's security advisories](https://www.mozilla.org/security/advisories/)
-   and sshj's releases.
+1. **Finding out:** [Dependabot](.github/dependabot.yml) opens a pull request for each new
+   GeckoView, sshj, Bouncy Castle or other library version, and GitHub Actions builds and tests
+   it. The DisplayLink SDK and libusb are pinned in `scripts/fetch-displaylink-sdk.sh` and are
+   updated by hand. Still planned: [OSV-Scanner](https://google.github.io/osv-scanner/) in CI.
 2. **Building:** done. Pushing a version tag builds, tests, signs and publishes a release
    ([workflow](.github/workflows/release.yml)). A GeckoView update is usually only a version change.
 3. **Delivering:** an in-app update check against GitHub Releases, or
