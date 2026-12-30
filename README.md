@@ -616,9 +616,9 @@ firmware is never updated by LinkDesk.
 
 Planned:
 
-1. **Finding out:** [Dependabot](.github/dependabot.yml) opens a pull request for each new
-   GeckoView, sshj, Bouncy Castle or other library version, and GitHub Actions builds and tests
-   it. The DisplayLink SDK and libusb are pinned in `scripts/fetch-displaylink-sdk.sh` and are
+1. **Finding out:** every day, [Dependabot](.github/dependabot.yml) (sshj, Bouncy Castle and the
+   other libraries) and [a workflow](.github/workflows/geckoview.yml) (GeckoView) open a pull
+   request for each new version, and GitHub Actions builds and tests it. The DisplayLink SDK and libusb are pinned in `scripts/fetch-displaylink-sdk.sh` and are
    updated by hand. Still planned: [OSV-Scanner](https://google.github.io/osv-scanner/) in CI.
 2. **Building:** done. Pushing a version tag builds, tests, signs and publishes a release
    ([workflow](.github/workflows/release.yml)). A GeckoView update is usually only a version change.

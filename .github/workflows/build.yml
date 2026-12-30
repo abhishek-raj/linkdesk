@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: ['**'] # release.yml builds tags
+    branches: ['**', '!dependabot/**'] # release.yml builds tags
   pull_request:
   workflow_dispatch:
 

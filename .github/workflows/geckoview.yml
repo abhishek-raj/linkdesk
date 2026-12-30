@@ -1,0 +1,72 @@
+# Opens or updates a pull request when Mozilla publishes a new GeckoView. Dependabot
+# cannot: it takes a "403" from maven.mozilla.org for a missing password and gives up.
+name: GeckoView update
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geckoview
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: geckoview-update
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Look for a newer version
+        run: |
+          catalog=gradle/libs.versions.toml
+          current=$(sed -n 's/^geckoview = "\(.*\)"$/\1/p' "$catalog")
+          newest=$(curl -fsSL --retry 3 \
+            https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview-arm64-v8a/maven-metadata.xml |
+            grep -oE '<version>[0-9]+(\.[0-9]+)+</version>' | grep -oE '[0-9.]+' | sort -V | tail -n1)
+          echo "In use: $current. Newest: $newest."
+          test -n "$current" && test -n "$newest"
+          if [ "$(printf '%s\n' "$current" "$newest" | sort -V | tail -n1)" = "$current" ]; then
+            exit 0
+          fi
+          title="Update GeckoView to $newest"
+          # Anyone can open a pull request from a fork's branch with this name: skip those.
+          gh pr list --head "$BRANCH" --state all --limit 100 \
+            --json number,title,state,isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not))' > "$RUNNER_TEMP/pulls.json"
+          if jq -e --arg title "$title" 'any(.title == $title and .state != "MERGED")' \
+            "$RUNNER_TEMP/pulls.json" > /dev/null; then
+            echo "This version already has a pull request, open or rejected."
+            exit 0
+          fi
+          pr=$(jq -r 'map(select(.state == "OPEN"))[0].number // empty' "$RUNNER_TEMP/pulls.json")
+          if [ -n "$pr" ] && [ "$(gh pr view "$pr" --json commits --jq '.commits | length')" != 1 ]; then
+            echo "::error::Pull request $pr has commits added by hand. Merge or close it to get $newest."
+            exit 1
+          fi
+          sed -i "s/^geckoview = \".*\"$/geckoview = \"$newest\"/" "$catalog"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -q -B "$BRANCH"
+          git commit -qam "$title"
+          git push -q --force origin "$BRANCH"
+          # A push made with this token starts no workflows by itself. This comes before the
+          # title is set, so that the next run tries again if it fails.
+          gh workflow run build.yml --ref "$BRANCH"
+          body="From $current. Mozilla's security fixes: https://www.mozilla.org/security/advisories/
+
+          The Build workflow's result for this branch is under Checks. It does not open web pages, so try the app's browser before releasing."
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --title "$title" --body "$body"
+          else
+            gh pr create --head "$BRANCH" --base "${{ github.event.repository.default_branch }}" --title "$title" --body "$body"
+          fi

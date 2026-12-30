@@ -5,11 +5,13 @@ updates:
     directory: /
     schedule:
       interval: daily
-    # The browser engine and SSH libraries face the network, so they do not wait.
+    # Dependabot cannot read Mozilla's repository; geckoview.yml does this one.
+    ignore:
+      - dependency-name: org.mozilla.geckoview:*
+    # The SSH libraries face the network, so they do not wait.
     cooldown:
       default-days: 7
       exclude:
-        - org.mozilla.geckoview:*
         - com.hierynomus:sshj
         - org.bouncycastle:*
         # Dependabot finds no release dates for these and would skip them for good:
@@ -24,7 +26,6 @@ updates:
       other:
         patterns: ['*']
         exclude-patterns:
-          - org.mozilla.geckoview:*
           - com.hierynomus:sshj
           - org.bouncycastle:*
 
