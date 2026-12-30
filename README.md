@@ -27,13 +27,21 @@ terminal. A VNC backend for graphical apps is planned.
 
 ## Build and install
 
-Every push is built by [GitHub Actions](.github/workflows/build.yml): the tests run, and
-the debug APK, with DisplayLink support, is attached to the run as an artifact together with
-the licenses of what it contains. Debug APKs are signed with a different throwaway key on
-each run, so uninstall the previous one before installing another.
+Download `linkdesk-VERSION.apk` from [Releases](https://github.com/abhishek-raj/linkdesk/releases).
+Releases all have the same signature, so a newer one installs over an older one and keeps its
+settings and SSH key.
+
+To publish one, raise `versionCode` and `versionName` in `app/build.gradle.kts`, commit, then
+push a tag with the same version: `git tag v0.1.0 && git push origin v0.1.0`.
+[GitHub Actions](.github/workflows/release.yml) builds, tests, signs and publishes it.
+
+Every push is also [built and tested](.github/workflows/build.yml), and its debug APK is
+attached to the run as an artifact together with the licenses of what it contains. Debug APKs
+are signed with a different throwaway key on each run and cannot replace a release, so
+uninstall the installed one first.
 
 **If Play Protect blocks the install** ("App blocked" for apps installed from a file that
-use accessibility), install the **no-accessibility** APK from the same run instead. It leaves
+use accessibility), install the **no-accessibility** APK from the same place instead. It leaves
 the accessibility service out of the manifest and is otherwise the same app, but a keyboard
 and mouse then reach LinkDesk only while its touchpad screen (**Open touchpad and keyboard**)
 is open, not while other apps are in front. Installing over adb is not blocked either.
@@ -606,14 +614,14 @@ firmware is never updated by LinkDesk.
 
 ### Keeping dependencies current
 
-Planned, before the first public release:
+Planned:
 
 1. **Finding out:** Dependabot or Renovate for version updates (including Mozilla's Maven
    repository), GitHub security alerts and [OSV-Scanner](https://google.github.io/osv-scanner/)
    in CI, and watching [Mozilla's security advisories](https://www.mozilla.org/security/advisories/)
    and sshj's releases.
-2. **Building:** the GitHub Actions workflow already runs the tests and builds a debug APK;
-   still to come is publishing a release-signed APK to GitHub Releases. A GeckoView update is usually only a version change.
+2. **Building:** done. Pushing a version tag builds, tests, signs and publishes a release
+   ([workflow](.github/workflows/release.yml)). A GeckoView update is usually only a version change.
 3. **Delivering:** an in-app update check against GitHub Releases, or
    [Obtainium](https://github.com/ImranR98/Obtainium). Every release is signed with the same
    key, which is backed up safely.

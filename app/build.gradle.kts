@@ -79,7 +79,15 @@ android {
             versionNameSuffix = "-no-accessibility"
             buildConfigField("boolean", "ACCESSIBILITY_SERVICE", "false")
         }
+        // The same for releases (.github/workflows/release.yml).
+        create("releaseNoAccessibility") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            versionNameSuffix = "-no-accessibility"
+            buildConfigField("boolean", "ACCESSIBILITY_SERVICE", "false")
+        }
     }
+    sourceSets.getByName("releaseNoAccessibility").manifest.srcFile("src/noAccessibility/AndroidManifest.xml")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

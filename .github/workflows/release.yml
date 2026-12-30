@@ -1,0 +1,143 @@
+# Pushing a tag such as v0.1.0 builds, tests, signs and publishes the app. Running it
+# by hand only builds and tests. The version comes from app/build.gradle.kts.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check that the tag matches the app's version
+        if: github.ref_type == 'tag'
+        run: grep -qF "versionName = \"${GITHUB_REF_NAME#v}\"" app/build.gradle.kts
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # Released code must not come from a cache that other runs can write to.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-disabled: true
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" "platforms;android-37.2" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+
+      # The SDK license (section 2(c)) allows redistributing it in object code for use with
+      # Synaptics (DisplayLink) chips: https://github.com/DisplayLink/displaylink-direct/blob/v2.1.0/LICENSE
+      - name: Fetch DisplayLink Direct SDK and libusb
+        run: scripts/fetch-displaylink-sdk.sh --accept-license
+
+      - name: Tests
+        run: |
+          ./gradlew testDebugUnitTest
+          scripts/native-unit-test.sh
+
+      - name: Build the apps, unsigned
+        run: ./gradlew assembleRelease assembleReleaseNoAccessibility
+
+      - name: Collect files
+        run: |
+          mkdir -p dist/licenses
+          version=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' app/build.gradle.kts)
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "dist/linkdesk-$version.apk"
+          cp app/build/outputs/apk/releaseNoAccessibility/app-releaseNoAccessibility-unsigned.apk \
+            "dist/linkdesk-$version-no-accessibility.apk"
+          cp LICENSE dist/licenses/LinkDesk.txt
+          cp third_party/displaylink-direct/LICENSE dist/licenses/DisplayLink-Direct.txt
+          cp third_party/displaylink-direct/NOTICE dist/licenses/DisplayLink-Direct-NOTICE.txt
+          cp third_party/libusb/COPYING dist/licenses/libusb.txt
+          cp app/src/main/assets/fonts/JetBrainsMonoNerdFont-OFL.txt dist/licenses/JetBrainsMono-Nerd-Font.txt
+          geckoview="$(sed -n 's/^geckoview = "\(.*\)"$/\1/p' gradle/libs.versions.toml)"
+          cat > dist/licenses/SOURCES.txt <<EOF
+          LinkDesk (Apache-2.0): ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}
+          libusb 1.0.30 (LGPL-2.1, unmodified): https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.tar.bz2
+          GeckoView ${geckoview} (MPL-2.0): https://github.com/mozilla-firefox/firefox
+          DisplayLink Direct 2.1.0 (proprietary, Synaptics): https://github.com/DisplayLink/displaylink-direct/tree/v2.1.0
+          EOF
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned
+          path: dist
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Holds the signing key, and only tags can use it. Nothing is compiled here.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+          path: dist
+
+      - name: Sign
+        env:
+          KEYSTORE: ${{ secrets.RELEASE_KEYSTORE }}
+          PASSWORD: ${{ secrets.RELEASE_PASSWORD }}
+          LINEAGE: ${{ secrets.RELEASE_LINEAGE }}
+          CERTIFICATE: b086980dc9bc7d6574b5962e08545b7c001e1d3d292c72277881dea0d0382c97
+        run: |
+          key=$RUNNER_TEMP/key
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/36.* | tail -n1)/apksigner
+          umask 077
+          mkdir "$key"
+          trap 'rm -rf "$key"' EXIT
+          base64 -d <<< "$KEYSTORE" > "$key/release.p12"
+          base64 -d <<< "$LINEAGE" > "$key/lineage.bin"
+          printf %s "$PASSWORD" > "$key/password"
+          mkdir -m 755 release
+          for unsigned in dist/*.apk; do
+            apk=release/$(basename "$unsigned")
+            # The lineage lets this key update apps signed with the old debug key.
+            # Only signature scheme 3 supports that.
+            "$apksigner" sign --ks "$key/release.p12" --ks-key-alias release \
+              --ks-pass "file:$key/password" --lineage "$key/lineage.bin" \
+              --rotation-min-sdk-version 28 --v1-signing-enabled false --v2-signing-enabled false \
+              --v3-signing-enabled true --v4-signing-enabled false --min-sdk-version 29 \
+              --out "$apk" "$unsigned"
+            "$apksigner" verify --min-sdk-version 29 --print-certs "$apk" | tee sign.log
+            grep -q "$CERTIFICATE" sign.log
+          done
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          tar -czf "release/licenses-$version.tar.gz" -C dist licenses
+          (cd release && sha256sum -- * > SHA256SUMS)
+          cat > notes.md <<EOF
+          **\`linkdesk-$version.apk\`** is the app, for ARM64 phones with Android 10 or newer. Install it over the previous version to keep your settings and SSH key.
+
+          **\`linkdesk-$version-no-accessibility.apk\`** is for phones where Play Protect blocks the first one. A keyboard and mouse then work only while LinkDesk's touchpad screen is open.
+
+          DisplayLink output contains Synaptics' DisplayLink Direct SDK, for use with Synaptics chips only. Licenses and source locations are in \`licenses-$version.tar.gz\`.
+          EOF
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "LinkDesk $version" --generate-notes --notes-file notes.md release/*
