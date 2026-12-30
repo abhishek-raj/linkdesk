@@ -1,16 +1,16 @@
 [versions]
-agp = "9.5.1"
+agp = "9.5.3"
 # Also sets the Kotlin version of AGP's built-in Kotlin support. At least GeckoView's
 # kotlin-stdlib, since older compilers cannot read newer library metadata.
-kotlin = "2.4.21"
-activityCompose = "1.13.0"
+kotlin = "2.5.0"
+activityCompose = "1.13.1"
 bouncyCastle = "1.87"
 composeBom = "2026.12.00"
 coroutines = "1.11.0"
-coreKtx = "1.19.1"
+coreKtx = "1.20.0"
 junit = "4.13.2"
 # Real org.json for JVM unit tests; Android provides it on devices.
-orgJson = "20260814"
+orgJson = "20261213"
 geckoview = "162.0.20261204170453"
 lifecycle = "2.11.1"
 sshj = "0.50.0"
